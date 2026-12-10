@@ -1,3 +1,4 @@
+import html
 import math
 
 import numpy as np
@@ -175,6 +176,53 @@ st.markdown(
         height: 100%;
     }
     .guide-note strong { color: var(--forest); }
+    .guide-table-wrap {
+        width: 100%;
+        overflow: hidden;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: 0 5px 18px rgba(21,60,44,.035);
+    }
+    .guide-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    .guide-table th {
+        text-align: left;
+        color: #52665c;
+        background: #f3f8f4;
+        font-size: .76rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: .06em;
+        padding: 12px 15px;
+        border-bottom: 1px solid var(--line);
+    }
+    .guide-table td {
+        text-align: left;
+        vertical-align: top;
+        color: #53665c;
+        line-height: 1.5;
+        padding: 12px 15px;
+        border-bottom: 1px solid #edf2ee;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .guide-table tr:last-child td { border-bottom: 0; }
+    .guide-table td:first-child {
+        width: 25%;
+        min-width: 155px;
+        color: var(--forest);
+        font-weight: 700;
+    }
+    .guide-direction {
+        display: inline-block;
+        margin-top: 6px;
+        padding: 2px 8px;
+        color: #24634e;
+        background: #edf7f0;
+        border-radius: 999px;
+        font-size: .74rem;
+        font-weight: 700;
+    }
     @media (max-width: 800px) {
         .block-container { padding: 1rem 1rem 2rem; }
         .hero { padding: 27px 24px; border-radius: 19px; }
@@ -575,11 +623,18 @@ with st.expander("Metric guide and data notes"):
         ("Book / market", "Shareholder equity ÷ market capitalization", "Higher"),
     ]
     st.markdown("<div class='guide-heading'>Metric definitions</div>", unsafe_allow_html=True)
-    guide_table = pd.DataFrame(
-        [(metric, f"{calculation} · Preferred direction: {direction}") for metric, calculation, direction in guide_rows],
-        columns=["Metric", "Calculation and ranking direction"],
+    guide_rows_html = "".join(
+        "<tr><td>" + html.escape(metric) + "</td><td>" + html.escape(calculation)
+        + "<br><span class='guide-direction'>Preferred: " + html.escape(direction) + "</span></td></tr>"
+        for metric, calculation, direction in guide_rows
     )
-    st.dataframe(guide_table, use_container_width=True, hide_index=True, height=430)
+    st.markdown(
+        "<div class='guide-table-wrap'><table class='guide-table'><thead><tr>"
+        "<th>Metric</th><th>Calculation and ranking direction</th></tr></thead><tbody>"
+        + guide_rows_html
+        + "</tbody></table></div>",
+        unsafe_allow_html=True,
+    )
     guide_left, guide_right = st.columns(2)
     with guide_left:
         st.markdown(
