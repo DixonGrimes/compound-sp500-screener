@@ -71,7 +71,7 @@ def show_cutoff_value(metric_key, value):
 
 
 
-st.set_page_config(page_title="Compound | S&P 500", page_icon="◒", layout="wide")
+st.set_page_config(page_title="Compound | S&P 500 Screener", page_icon="◒", layout="wide")
 
 st.markdown(
     """
@@ -465,8 +465,8 @@ st.markdown(
     """
     <div class="hero">
       <div class="hero-kicker">Yahoo Finance fundamentals · S&P 500</div>
-      <h1>Quality, cash flow & value — in one view.</h1>
-      <p>Screen the companies shaping the market, then compare their long-term performance.</p>
+      <h1>S&P 500 Fundamental Screener</h1>
+      <p>Screen S&P 500 companies using Yahoo Finance fundamentals, then compare their performance.</p>
     </div>
     """,
     unsafe_allow_html=True,
