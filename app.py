@@ -65,6 +65,11 @@ def load_prices(tickers, period):
     return get_prices(list(tickers), period)
 
 
+if st.session_state.get("universe_version") != "yahoo-v1":
+    st.session_state.pop("universe", None)
+    st.session_state["universe_version"] = "yahoo-v1"
+
+
 with st.sidebar:
     st.title("Compound")
     st.caption("Yahoo Finance fundamentals and prices")
@@ -84,12 +89,6 @@ if "universe" not in st.session_state:
             st.error("Could not load the universe: " + str(exc))
 if "universe" not in st.session_state:
     st.stop()
-
-# Streamlit keeps session_state when the source code updates. Clear the old Yahoo-only
-# table once so Yahoo Finance is fetched again in this session.
-if st.session_state.get("universe_version") != "yahoo-v1":
-    st.session_state.pop("universe", None)
-    st.session_state["universe_version"] = "yahoo-v1"
 
 df = st.session_state.universe.copy()
 for _, (key, _) in METRICS.items():
@@ -299,10 +298,6 @@ with rankings_tab:
                 use_container_width=True,
                 hide_index=True,
             )
-        request_errors = []
-        if request_errors:
-            st.caption(f"{df.attrs.get('sec_requests_failed', len(request_errors))} Yahoo Finance data requests failed. Sample:")
-            st.code("\n".join(request_errors))
         if not ranked[metric_keys].notna().any().any():
             st.warning("Yahoo Finance returned no usable fundamentals for this result. See diagnostics.")
 
