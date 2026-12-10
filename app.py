@@ -665,7 +665,7 @@ with signals_tab:
                 buy_column, sell_column = st.columns(2)
                 is_percent = metric_key in PERCENT_METRICS
                 suffix = " (%)" if is_percent else (" (out of 9)" if metric_key == "f_score" else "")
-                step = 1.0 if is_percent or metric_key == "f_score" else 0.1
+                step = 1 if metric_key == "f_score" else (1.0 if is_percent else 0.1)
                 number_format = "%.1f" if is_percent else ("%.0f" if metric_key == "f_score" else "%.2f")
                 buy_name = "Buy at or above" if default_rule["direction"] == "higher" else "Buy at or below"
                 sell_name = "Sell at or below" if default_rule["direction"] == "higher" else "Sell at or above"
@@ -676,8 +676,8 @@ with signals_tab:
                     step=step,
                     format=number_format,
                     key=cutoff_widget_key(metric_key, "buy"),
-                    min_value=0.0 if metric_key == "f_score" else None,
-                    max_value=9.0 if metric_key == "f_score" else None,
+                    min_value=0 if metric_key == "f_score" else None,
+                    max_value=9 if metric_key == "f_score" else None,
                 )
                 sell_column.number_input(
                     sell_name + suffix,
@@ -685,8 +685,8 @@ with signals_tab:
                     step=step,
                     format=number_format,
                     key=cutoff_widget_key(metric_key, "sell"),
-                    min_value=0.0 if metric_key == "f_score" else None,
-                    max_value=9.0 if metric_key == "f_score" else None,
+                    min_value=0 if metric_key == "f_score" else None,
+                    max_value=9 if metric_key == "f_score" else None,
                 )
 
     st.markdown("#### Active metric cutoffs")
