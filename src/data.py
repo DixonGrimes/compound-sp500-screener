@@ -38,25 +38,41 @@ def calc(info, inc, bal, cash):
     dates = sorted(bal.columns, reverse=True)
     current = dates[0]
     previous = dates[1] if len(dates) > 1 else None
+    two_years_ago = dates[2] if len(dates) > 2 else None
     b = lambda names, period=current: val(bal, names, period) if period is not None else np.nan
     i = lambda names, period=current: val(inc, names, period) if period is not None else np.nan
     c = lambda names, period=current: val(cash, names, period) if period is not None else np.nan
 
-    revenue = i(["Total Revenue", "Operating Revenue", "Revenue"])
-    cost = i(["Cost Of Revenue", "Reconciled Cost Of Revenue", "Cost Of Goods Sold", "Cost Of Goods And Services Sold"])
+    revenue_names = ["Total Revenue", "Operating Revenue", "Revenue"]
+    cost_names = ["Cost Of Revenue", "Reconciled Cost Of Revenue", "Cost Of Goods Sold", "Cost Of Goods And Services Sold"]
+    income_names = ["Net Income", "Net Income Common Stockholders"]
+    asset_names = ["Total Assets", "Total Assets Net Minority Interest"]
+
+    revenue = i(revenue_names)
+    cost = i(cost_names)
     gross_profit = i(["Gross Profit"])
+    previous_revenue = i(revenue_names, previous)
+    previous_cost = i(cost_names, previous)
+    previous_gross_profit = i(["Gross Profit"], previous)
     operating = i(["Operating Income", "EBIT"])
-    income = i(["Net Income", "Net Income Common Stockholders"])
+    income = i(income_names)
+    previous_income = i(income_names, previous)
     cfo = c(["Operating Cash Flow"])
-    assets = b(["Total Assets", "Total Assets Net Minority Interest"])
-    old_assets = b(["Total Assets", "Total Assets Net Minority Interest"], previous)
+    assets = b(asset_names)
+    old_assets = b(asset_names, previous)
+    two_years_ago_assets = b(asset_names, two_years_ago)
     liabilities = b(["Total Liabilities Net Minority Interest", "Total Liabilities"])
-    old_liabilities = b(["Total Liabilities Net Minority Interest", "Total Liabilities"], previous)
     equity = b(["Stockholders Equity", "Common Stock Equity"])
     current_assets = b(["Current Assets", "Total Current Assets"])
     current_liabilities = b(["Current Liabilities", "Total Current Liabilities"])
+    previous_current_assets = b(["Current Assets", "Total Current Assets"], previous)
+    previous_current_liabilities = b(["Current Liabilities", "Total Current Liabilities"], previous)
     cash_balance = b(["Cash And Cash Equivalents", "Cash And Cash Equivalents And Short Term Investments"])
     debt = b(["Total Debt"])
+    long_term_debt = b(["Long Term Debt", "Long Term Debt And Capital Lease Obligation"])
+    previous_long_term_debt = b(["Long Term Debt", "Long Term Debt And Capital Lease Obligation"], previous)
+    shares_issued = b(["Share Issued", "Ordinary Shares Number"])
+    previous_shares_issued = b(["Share Issued", "Ordinary Shares Number"], previous)
     retained = b(["Retained Earnings", "Retained Earnings (Accumulated Deficit)", "Accumulated Retained Earnings"])
     market_cap = info.get("marketCap", np.nan)
 
@@ -65,10 +81,22 @@ def calc(info, inc, bal, cash):
 
     if not np.isfinite(revenue) and np.isfinite(gross_profit) and np.isfinite(cost):
         revenue = gross_profit + cost
-    if np.isfinite(revenue) and revenue != 0:
-        gross_margin = div(gross_profit, revenue) if np.isfinite(gross_profit) else div(revenue - cost, revenue) if np.isfinite(cost) else np.nan
-    else:
-        gross_margin = np.nan
+    if not np.isfinite(previous_revenue) and np.isfinite(previous_gross_profit) and np.isfinite(previous_cost):
+        previous_revenue = previous_gross_profit + previous_cost
+
+    def margin_for(revenue_value, cost_value, gross_profit_value):
+        if not np.isfinite(revenue_value) and np.isfinite(gross_profit_value) and np.isfinite(cost_value):
+            revenue_value = gross_profit_value + cost_value
+        if not np.isfinite(revenue_value) or revenue_value == 0:
+            return np.nan
+        if np.isfinite(gross_profit_value):
+            return div(gross_profit_value, revenue_value)
+        if np.isfinite(cost_value):
+            return div(revenue_value - cost_value, revenue_value)
+        return np.nan
+
+    gross_margin = margin_for(revenue, cost, gross_profit)
+    previous_gross_margin = margin_for(previous_revenue, previous_cost, previous_gross_profit)
     roa = div(income, old_assets)
     leverage = div(liabilities, assets)
     accruals = div(income - cfo, assets) if np.isfinite(income) and np.isfinite(cfo) else np.nan
@@ -83,17 +111,28 @@ def calc(info, inc, bal, cash):
     if all(np.isfinite(x) for x in [working_capital, retained, operating, revenue, assets, market_cap, liabilities]) and assets and liabilities:
         z_score = 1.2 * working_capital / assets + 1.4 * retained / assets + 3.3 * operating / assets + 0.6 * market_cap / liabilities + revenue / assets
 
+    previous_roa = div(previous_income, two_years_ago_assets)
+    current_ratio = div(current_assets, current_liabilities)
+    previous_current_ratio = div(previous_current_assets, previous_current_liabilities)
+    current_long_term_leverage = div(long_term_debt, assets)
+    previous_long_term_leverage = div(previous_long_term_debt, old_assets)
+    current_asset_turnover = div(revenue, assets)
+    previous_asset_turnover = div(previous_revenue, old_assets)
+
+    # Piotroski's nine binary signals: four profitability, three leverage/liquidity/source-of-funds,
+    # and two operating-efficiency measures. Require all nine to keep scores comparable.
     signals = [
         roa > 0 if np.isfinite(roa) else None,
         cfo > 0 if np.isfinite(cfo) else None,
-        div(cfo, assets) > roa if np.isfinite(roa) else None,
-        leverage < div(old_liabilities, old_assets) if np.isfinite(old_liabilities) and np.isfinite(old_assets) else None,
-        div(current_assets, current_liabilities) > 1 if np.isfinite(current_assets) and np.isfinite(current_liabilities) else None,
-        equity > 0 if np.isfinite(equity) else None,
-        gross_margin > 0 if np.isfinite(gross_margin) else None,
-        div(revenue, assets) > 0 if np.isfinite(revenue) and np.isfinite(assets) else None,
+        roa > previous_roa if np.isfinite(roa) and np.isfinite(previous_roa) else None,
+        cfo > income if np.isfinite(cfo) and np.isfinite(income) else None,
+        current_long_term_leverage < previous_long_term_leverage if np.isfinite(current_long_term_leverage) and np.isfinite(previous_long_term_leverage) else None,
+        current_ratio > previous_current_ratio if np.isfinite(current_ratio) and np.isfinite(previous_current_ratio) else None,
+        shares_issued <= previous_shares_issued if np.isfinite(shares_issued) and np.isfinite(previous_shares_issued) else None,
+        gross_margin > previous_gross_margin if np.isfinite(gross_margin) and np.isfinite(previous_gross_margin) else None,
+        current_asset_turnover > previous_asset_turnover if np.isfinite(current_asset_turnover) and np.isfinite(previous_asset_turnover) else None,
     ]
-    f_score = sum(bool(signal) for signal in signals if signal is not None) if any(signal is not None for signal in signals) else np.nan
+    f_score = sum(signals) if all(signal is not None for signal in signals) else np.nan
 
     return {
         "op_profit": div(operating, equity),
