@@ -58,6 +58,9 @@ def one(row):
  balance=statement("balance_sheet")
  cashflow=statement("cashflow")
  result=calc(info,income,balance,cashflow)
+ result.setdefault("market_cap",cap)
+ if not any(pd.notna(result.get(k,np.nan)) for k in ["op_profit","accruals","roa","cashgen","gross_margin","lev","asset_growth","f_score","snoa","z_score","btm"]):
+  issues.append("no annual financial statement values returned")
  row_out={**row,**result}
  row_out["company"]=info.get("shortName") or row["company"]
  row_out["sector"]=info.get("sector") or row["sector"]
