@@ -42,27 +42,33 @@ def calc(info, inc, bal, cash):
     i = lambda names, period=current: val(inc, names, period) if period is not None else np.nan
     c = lambda names, period=current: val(cash, names, period) if period is not None else np.nan
 
-    revenue = i(["Total Revenue"])
-    cost = i(["Cost Of Revenue"])
-    operating = i(["Operating Income"])
+    revenue = i(["Total Revenue", "Operating Revenue", "Revenue"])
+    cost = i(["Cost Of Revenue", "Reconciled Cost Of Revenue", "Cost Of Goods Sold", "Cost Of Goods And Services Sold"])
+    gross_profit = i(["Gross Profit"])
+    operating = i(["Operating Income", "EBIT"])
     income = i(["Net Income", "Net Income Common Stockholders"])
     cfo = c(["Operating Cash Flow"])
-    assets = b(["Total Assets"])
-    old_assets = b(["Total Assets"], previous)
+    assets = b(["Total Assets", "Total Assets Net Minority Interest"])
+    old_assets = b(["Total Assets", "Total Assets Net Minority Interest"], previous)
     liabilities = b(["Total Liabilities Net Minority Interest", "Total Liabilities"])
     old_liabilities = b(["Total Liabilities Net Minority Interest", "Total Liabilities"], previous)
     equity = b(["Stockholders Equity", "Common Stock Equity"])
-    current_assets = b(["Current Assets"])
-    current_liabilities = b(["Current Liabilities"])
+    current_assets = b(["Current Assets", "Total Current Assets"])
+    current_liabilities = b(["Current Liabilities", "Total Current Liabilities"])
     cash_balance = b(["Cash And Cash Equivalents", "Cash And Cash Equivalents And Short Term Investments"])
     debt = b(["Total Debt"])
-    retained = b(["Retained Earnings"])
+    retained = b(["Retained Earnings", "Retained Earnings (Accumulated Deficit)", "Accumulated Retained Earnings"])
     market_cap = info.get("marketCap", np.nan)
 
     def div(x, y):
         return x / y if np.isfinite(x) and np.isfinite(y) and y != 0 else np.nan
 
-    gross_margin = div(revenue - cost, revenue) if np.isfinite(revenue) and np.isfinite(cost) else np.nan
+    if not np.isfinite(revenue) and np.isfinite(gross_profit) and np.isfinite(cost):
+        revenue = gross_profit + cost
+    if np.isfinite(revenue) and revenue != 0:
+        gross_margin = div(gross_profit, revenue) if np.isfinite(gross_profit) else div(revenue - cost, revenue) if np.isfinite(cost) else np.nan
+    else:
+        gross_margin = np.nan
     roa = div(income, old_assets)
     leverage = div(liabilities, assets)
     accruals = div(income - cfo, assets) if np.isfinite(income) and np.isfinite(cfo) else np.nan
@@ -72,7 +78,7 @@ def calc(info, inc, bal, cash):
         np.isfinite(x) for x in [assets, cash_balance, liabilities, debt]
     ) else np.nan
 
-    working_capital = current_assets - current_liabilities if np.isfinite(current_assets) and np.isfinite(current_liabilities) else np.nan
+    working_capital = current_assets - current_liabilities if np.isfinite(current_assets) and np.isfinite(current_liabilities) else b(["Working Capital"])
     z_score = np.nan
     if all(np.isfinite(x) for x in [working_capital, retained, operating, revenue, assets, market_cap, liabilities]) and assets and liabilities:
         z_score = 1.2 * working_capital / assets + 1.4 * retained / assets + 3.3 * operating / assets + 0.6 * market_cap / liabilities + revenue / assets
