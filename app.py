@@ -1,0 +1,95 @@
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+from src.data import METRICS,fetch_universe,get_prices
+
+st.set_page_config(page_title="Compound | S&P 500",page_icon="C",layout="wide")
+st.markdown("<style>.stApp{background:#f5f8f6}.block-container{max-width:1450px}.hero{background:linear-gradient(120deg,#102c25,#26785f);padding:28px 34px;border-radius:20px;color:white}.hero h1{color:white}.hero p{color:#cce3d8}.card{background:white;padding:16px;border-radius:14px;border:1px solid #e2eae5}.head{font-size:1.25rem;font-weight:700;color:#17372d;margin-top:22px}</style>",unsafe_allow_html=True)
+
+@st.cache_data(ttl=28800,show_spinner=False)
+def load_data():return fetch_universe()
+@st.cache_data(ttl=1200,show_spinner=False)
+def load_prices(ts,period):return get_prices(list(ts),period)
+
+with st.sidebar:
+ st.title("Compound")
+ st.caption("Fundamentals, in context")
+ if st.button("Refresh S&P 500 data",type="primary",use_container_width=True):
+  load_data.clear()
+  try:st.session_state.universe=fetch_universe()
+  except Exception as e:st.error(str(e))
+if "universe" not in st.session_state:
+ with st.spinner("Loading annual fundamentals from Yahoo Finance..."):
+  try:st.session_state.universe=load_data()
+  except Exception as e:st.error("Could not load the universe: "+str(e))
+if "universe" not in st.session_state:st.stop()
+df=st.session_state.universe.copy()
+for _,(key,_,_) in METRICS.items():
+ if key not in df:df[key]=np.nan
+def display_value(x):return "—" if pd.isna(x) else format(x,".1%") if abs(x)<2 else format(x,".1f")
+with st.sidebar:
+ st.markdown("---")
+ sectors=st.multiselect("Sector",sorted(df.sector.dropna().unique()))
+ caps=pd.to_numeric(df.market_cap,errors="coerce").dropna()/1e9
+ maxcap=max(1,int(caps.max())) if len(caps) else 5000
+ caprange=st.slider("Market cap (USD bn)",0,maxcap,(0,maxcap),step=max(1,maxcap//200))
+ demean=st.toggle("Demean metrics within sector")
+ selected=st.multiselect("Rank using",list(METRICS),default=list(METRICS)[:6])
+ st.markdown("Metric range filters")
+ filters=[]
+ for label,(key,_,_) in METRICS.items():
+  vals=pd.to_numeric(df[key],errors="coerce").dropna()
+  if len(vals)>1 and vals.min()<vals.max():
+   lo,hi=float(vals.quantile(.01)),float(vals.quantile(.99))
+   with st.expander(label):
+    bounds=st.slider("Allowed range",lo,hi,(lo,hi),key="filter_"+key,format="%.2f")
+    filters.append((key,*bounds))
+base=df[df.sector.isin(sectors)] if sectors else df.copy()
+base=base[pd.to_numeric(base.market_cap,errors="coerce").div(1e9).between(*caprange)]
+for key,lo,hi in filters:base=base[pd.to_numeric(base[key],errors="coerce").between(lo,hi)]
+ranked=base.copy();rank_cols=[]
+for label in selected:
+ key,higher=METRICS[label];col=key+"_rank"
+ if demean:
+  ranked[col]=ranked.groupby("sector")[key].transform(lambda s:(s-s.mean())/s.std(ddof=0) if s.std(ddof=0) else 0)
+  if not higher:ranked[col]*=-1
+ else:ranked[col]=ranked[key].rank(pct=True,ascending=higher)
+ rank_cols.append(col)
+ranked["rank_score"]=ranked[rank_cols].mean(axis=1) if rank_cols else np.nan
+ranked=ranked.sort_values("rank_score",ascending=False,na_position="last")
+st.markdown("<div class='hero'><small>FUNDAMENTAL INVESTING / S&P 500</small><h1>Find quality hiding in plain sight.</h1><p>Screen profitability, cash conversion, balance sheet strength and valuation.</p></div>",unsafe_allow_html=True)
+top=ranked.iloc[0] if len(ranked) else None
+cards=st.columns(4)
+summary=[("Companies in view",str(len(ranked))),("Top-ranked",str(top.ticker) if top is not None else "—"),("Median F-score",display_value(ranked.f_score.median()) if len(ranked) else "—"),("Median cash generation",display_value(ranked.cashgen.median()) if len(ranked) else "—")]
+for col,(label,val) in zip(cards,summary):col.markdown("<div class='card'><b>"+label+"</b><h2>"+val+"</h2></div>",unsafe_allow_html=True)
+st.markdown("<div class='head'>The screen</div>",unsafe_allow_html=True)
+cols=["ticker","company","sector","market_cap","rank_score"]+[v[0] for v in METRICS.values()]
+table=ranked[cols].copy().rename(columns={"ticker":"Ticker","company":"Company","sector":"Sector","market_cap":"Market cap","rank_score":"Rank score"}|{v[0]:k for k,v in METRICS.items()})
+table["Market cap"]=ranked.market_cap.map(lambda x:"$"+format(x/1e9,",.0f")+"B" if pd.notna(x) else "—").values
+st.dataframe(table,use_container_width=True,hide_index=True,height=420)
+st.markdown("<div class='head'>Performance comparison</div>",unsafe_allow_html=True)
+a,b,c=st.columns([1.4,1,1]);default=str(top.ticker) if top is not None else str(df.ticker.iloc[0])
+with a:stocks=st.multiselect("Companies",df.ticker.tolist(),[default],max_selections=8)
+with b:period=st.selectbox("Period",["1D","1W","1M","YTD","1Y","2Y","5Y","10Y"],index=4)
+with c:benchmark=st.toggle("Include S&P 500",True)
+tickers=stocks+(["^GSPC"] if benchmark else [])
+if tickers:
+ prices=load_prices(tuple(tickers),period)
+ if len(prices.columns):
+  fig=go.Figure()
+  for ticker in prices.columns:fig.add_trace(go.Scatter(x=prices.index,y=prices[ticker],name="S&P 500" if ticker=="^GSPC" else ticker))
+  fig.update_layout(height=420,hovermode="x unified",yaxis_title="Growth of $100",paper_bgcolor="white",plot_bgcolor="white")
+  st.plotly_chart(fig,use_container_width=True)
+st.markdown("<div class='head'>Explore the universe</div>",unsafe_allow_html=True)
+left,right=st.columns(2)
+with left:
+ v=ranked.dropna(subset=["btm","roa"])
+ if len(v):st.plotly_chart(px.scatter(v,x="btm",y="roa",size="market_cap",color="sector",hover_name="company",title="Value and profitability"),use_container_width=True)
+with right:
+ v=ranked.groupby("sector",as_index=False).agg(roa=("roa","median"),fscore=("f_score","median"))
+ if len(v):st.plotly_chart(px.bar(v.sort_values("roa"),x="roa",y="sector",color="fscore",orientation="h",title="Sector quality"),use_container_width=True)
+with st.expander("Metric guide and caveats"):
+ st.write("Operating profitability = operating income / equity. Earnings vs cash flow = (net income - operating cash flow) / assets. Profit on beginning assets = net income / prior assets. Cash generation = operating cash flow / assets. Gross margin = (revenue - cost of revenue) / revenue. Liabilities/assets = total liabilities / total assets. Asset growth = annual change in assets. F-score is simplified Piotroski-style. SNOA = (assets - cash - operating liabilities) / assets. Altman Z is most relevant to industrial firms. Book/market = equity / market cap. Yahoo values can be missing or revised. Research use only.")
+
