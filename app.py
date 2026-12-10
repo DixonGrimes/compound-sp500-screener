@@ -16,39 +16,170 @@ st.markdown(
     @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
     :root {
         --forest: #12372e;
+        --forest-soft: #1b5745;
         --green: #16846b;
         --ink: #1c3028;
         --muted: #718178;
         --line: #dfe8e2;
+        --surface: rgba(255,255,255,.88);
     }
     html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
-    .stApp { background: #f2f6f3; color: var(--ink); }
-    .block-container { max-width: 1500px; padding: 1.25rem 2rem 3rem; }
-    [data-testid="stSidebar"] { background: #fbfdfb; border-right: 1px solid var(--line); }
-    h1, h2, h3 { font-family: 'Manrope', sans-serif; letter-spacing: -.035em; color: var(--forest); }
-    .hero {
-        background: radial-gradient(circle at 88% 8%, #50a77c 0, transparent 27%),
-                    linear-gradient(116deg, #102b24, #164c3c 62%, #276c50);
-        padding: 34px 40px; border-radius: 24px; color: #f4fff7; margin: 0 0 20px;
-        box-shadow: 0 16px 38px #12372e19; position: relative; overflow: hidden;
+    .stApp {
+        color: var(--ink);
+        background:
+          radial-gradient(ellipse at 92% 2%, rgba(91,163,123,.10), transparent 25rem),
+          radial-gradient(ellipse at 4% 58%, rgba(86,139,116,.06), transparent 28rem),
+          #f3f7f4;
     }
-    .hero:after { content: '◒'; position: absolute; right: 6%; top: -78px; font-size: 270px; line-height: 1; color: white; opacity: .07; }
-    .hero-kicker { color: #b4e2c4; text-transform: uppercase; letter-spacing: .17em; font-size: .76rem; font-weight: 800; }
-    .hero h1 { color: white; font-size: clamp(2rem, 3vw, 2.7rem); margin: .5rem 0 .3rem; line-height: 1.12; }
-    .hero p { color: #d5eadb; margin: 0; font-size: 1.03rem; }
-    .source-line { color: #64766c; font-size: .83rem; padding: 0 2px 12px; }
-    [data-testid="stMetric"] { background: linear-gradient(145deg, #fff, #fafffc); padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 5px 18px #153c2c09; }
-    [data-testid="stMetricLabel"] { color: #65776d; }
-    .section-note { color: #718178; font-size: .9rem; margin-top: -.35rem; }
-    .stTabs [data-baseweb="tab-list"] { gap: 8px; border-bottom: 1px solid #dfe8e2; }
-    .stTabs [data-baseweb="tab"] { background: #eaf1ec; border-radius: 11px 11px 0 0; padding: 10px 18px; color: #52655b; font-weight: 700; }
-    .stTabs [aria-selected="true"] { background: white; color: #147457; }
-    div[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-    div[data-testid="stExpander"] { background: white; border: 1px solid #e1e9e3; border-radius: 12px; }
-    div.stButton > button[kind="primary"] { background: var(--forest); border: 0; }
+    .block-container { max-width: 1540px; padding: 1.55rem 2.25rem 3.5rem; }
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #fbfdfb 0%, #f6faf7 100%);
+        border-right: 1px solid var(--line);
+    }
+    [data-testid="stSidebar"] > div:first-child { padding-top: 1.25rem; }
+    h1, h2, h3, h4 {
+        font-family: 'Manrope', sans-serif;
+        letter-spacing: -.035em;
+        color: var(--forest);
+    }
+    h2 { margin-top: .35rem; }
+    .hero {
+        background:
+          radial-gradient(circle at 88% 0%, rgba(110,190,143,.56), transparent 24%),
+          linear-gradient(116deg, #102b24 0%, #164c3c 60%, #276c50 100%);
+        padding: 38px 42px;
+        border: 1px solid rgba(255,255,255,.12);
+        border-radius: 24px;
+        color: #f4fff7;
+        margin: 0 0 18px;
+        box-shadow: 0 18px 46px rgba(18,55,46,.12);
+        position: relative;
+        overflow: hidden;
+    }
+    .hero:after {
+        content: '◒';
+        position: absolute;
+        right: 7%;
+        top: -72px;
+        font-size: 260px;
+        line-height: 1;
+        color: white;
+        opacity: .055;
+        pointer-events: none;
+    }
+    .hero-kicker {
+        color: #b4e2c4;
+        text-transform: uppercase;
+        letter-spacing: .16em;
+        font-size: .72rem;
+        font-weight: 800;
+    }
+    .hero h1 {
+        color: white;
+        font-size: clamp(2rem, 3vw, 2.65rem);
+        margin: .55rem 0 .45rem;
+        line-height: 1.12;
+    }
+    .hero p { color: #d5eadb; margin: 0; font-size: 1.02rem; max-width: 46rem; }
+    .source-line {
+        display: inline-block;
+        color: #60736a;
+        font-size: .82rem;
+        padding: 8px 12px;
+        margin: 0 0 14px 2px;
+        border: 1px solid #e2ebe5;
+        border-radius: 999px;
+        background: rgba(255,255,255,.62);
+    }
+    [data-testid="stMetric"] {
+        background: linear-gradient(145deg, #fff, #f9fcfa);
+        padding: 17px 19px;
+        border: 1px solid var(--line);
+        border-radius: 17px;
+        box-shadow: 0 7px 22px rgba(21,60,44,.045);
+        min-height: 100px;
+    }
+    [data-testid="stMetricLabel"] { color: #65776d; font-size: .82rem; }
+    [data-testid="stMetricValue"] { color: var(--forest); font-family: 'Manrope', sans-serif; }
+    .section-note { color: var(--muted); font-size: .91rem; margin: -.35rem 0 1rem; }
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 7px;
+        border-bottom: 1px solid var(--line);
+        padding: 0 0 2px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        background: transparent;
+        border-radius: 10px 10px 0 0;
+        padding: 11px 17px;
+        color: #607168;
+        font-weight: 700;
+    }
+    .stTabs [aria-selected="true"] {
+        background: white;
+        color: #147457;
+        box-shadow: inset 0 -2px 0 #16846b;
+    }
+    [data-testid="stPlotlyChart"] {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 8px;
+        box-shadow: 0 6px 20px rgba(21,60,44,.035);
+    }
+    div[data-testid="stDataFrame"] {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: 0 5px 18px rgba(21,60,44,.035);
+    }
+    div[data-testid="stExpander"] {
+        background: rgba(255,255,255,.88);
+        border: 1px solid #e1e9e3;
+        border-radius: 13px;
+        box-shadow: 0 4px 14px rgba(21,60,44,.025);
+    }
+    div.stButton > button[kind="primary"] {
+        background: var(--forest);
+        border: 0;
+        border-radius: 10px;
+        min-height: 2.7rem;
+        box-shadow: 0 5px 14px rgba(18,55,46,.13);
+    }
+    div.stButton > button[kind="primary"]:hover { background: var(--forest-soft); border: 0; }
+    [data-testid="stSidebar"] [data-testid="stExpander"] { background: #fff; }
+    .guide-lede {
+        color: #63766c;
+        font-size: .92rem;
+        line-height: 1.6;
+        padding: 12px 15px;
+        background: #f3f8f4;
+        border: 1px solid #e1ebe4;
+        border-radius: 12px;
+        margin: 0 0 16px;
+    }
+    .guide-heading {
+        color: var(--forest);
+        font-family: 'Manrope', sans-serif;
+        font-size: 1.08rem;
+        font-weight: 800;
+        margin: 8px 0 10px;
+    }
+    .guide-note {
+        color: #63766c;
+        font-size: .89rem;
+        line-height: 1.65;
+        padding: 14px 16px;
+        background: #fff;
+        border: 1px solid #e1ebe4;
+        border-radius: 13px;
+        height: 100%;
+    }
+    .guide-note strong { color: var(--forest); }
     @media (max-width: 800px) {
         .block-container { padding: 1rem 1rem 2rem; }
-        .hero { padding: 26px 24px; }
+        .hero { padding: 27px 24px; border-radius: 19px; }
+        .hero:after { right: 0; top: -36px; font-size: 190px; }
+        .source-line { border-radius: 12px; }
     }
     </style>
     """,
@@ -425,12 +556,39 @@ with explore_tab:
         st.caption("Apply a wider screen to compare sectors.")
 
 with st.expander("Metric guide and data notes"):
-    st.write(
-        "Operating profitability = operating income / equity. Earnings vs cash flow = (net income − operating cash flow) / assets, with lower values preferred. "
-        "Profit on beginning assets = annual net income / prior-year assets. Cash generation = operating cash flow / assets. "
-        "Gross margin = (revenue − cost of revenue) / revenue. Liabilities/assets = total liabilities / total assets. "
-        "Asset growth = annual change in assets, with lower growth ranked favorably. The 0–9 F-score is a Piotroski-style score built from available profitability, "
-        "accrual, leverage, liquidity, share-count, margin, and turnover signals; missing signals are omitted. SNOA = (assets − cash − operating liabilities) / assets. "
-        "Altman Z uses the original public-company formula and is less meaningful for financial companies. Book/market = shareholder equity / market capitalization. "
-        "Fundamentals use standard Yahoo Finance statement fields; company extensions may be missing. Historical price charts use Yahoo Finance. Research tool only."
+    st.markdown(
+        "<div class='guide-lede'>A quick reference to what each score measures, how it is calculated, and which direction the ranking favors. "
+        "Figures use Yahoo Finance annual statement data and may be unavailable when an input is missing.</div>",
+        unsafe_allow_html=True,
     )
+    guide_rows = [
+        ("Operating profitability", "Operating income ÷ equity", "Higher"),
+        ("Earnings vs cash flow", "(Net income − operating cash flow) ÷ assets", "Lower"),
+        ("Profit on beginning assets", "Annual net income ÷ prior-year assets", "Higher"),
+        ("Cash generation", "Operating cash flow ÷ assets", "Higher"),
+        ("Gross margin", "Gross profit ÷ revenue; otherwise (revenue − cost of revenue) ÷ revenue", "Higher"),
+        ("Liabilities / assets", "Total liabilities ÷ total assets", "Lower"),
+        ("Asset growth", "(Current assets ÷ prior-year assets) − 1", "Lower"),
+        ("F-score", "0–9 Piotroski-style score from available profitability, accrual, leverage, liquidity, share-count, margin, and turnover signals", "Higher"),
+        ("SNOA", "(Assets − cash − operating liabilities) ÷ assets", "Lower"),
+        ("Altman Z-score", "1.2 × working capital/assets + 1.4 × retained earnings/assets + 3.3 × operating income/assets + 0.6 × market cap/total liabilities + revenue/assets", "Higher"),
+        ("Book / market", "Shareholder equity ÷ market capitalization", "Higher"),
+    ]
+    guide_left, guide_right = st.columns([1.55, 1])
+    with guide_left:
+        st.markdown("<div class='guide-heading'>Metric definitions</div>", unsafe_allow_html=True)
+        guide_table = pd.DataFrame(guide_rows, columns=["Metric", "Calculation", "Higher / lower preferred"])
+        st.dataframe(guide_table, use_container_width=True, hide_index=True, height=430)
+    with guide_right:
+        st.markdown("<div class='guide-heading'>How to read the screen</div>", unsafe_allow_html=True)
+        st.markdown(
+            "<div class='guide-note'>"
+            "<strong>Composite rating.</strong> The app averages the favorable-direction percentile ranks of the selected metrics. "
+            "With sector comparison enabled, metrics are standardized relative to each company’s sector before ranking.<br><br>"
+            "<strong>F-score.</strong> Missing signals are omitted from the Piotroski-style score.<br><br>"
+            "<strong>Coverage.</strong> A dash means Yahoo Finance did not provide enough annual statement inputs to calculate that value. "
+            "The original Altman Z model is less meaningful for financial companies.<br><br>"
+            "<strong>Prices.</strong> Historical performance charts use Yahoo Finance adjusted prices. This app is a research tool."
+            "</div>",
+            unsafe_allow_html=True,
+        )
