@@ -574,21 +574,24 @@ with st.expander("Metric guide and data notes"):
         ("Altman Z-score", "1.2 × working capital/assets + 1.4 × retained earnings/assets + 3.3 × operating income/assets + 0.6 × market cap/total liabilities + revenue/assets", "Higher"),
         ("Book / market", "Shareholder equity ÷ market capitalization", "Higher"),
     ]
-    guide_left, guide_right = st.columns([1.55, 1])
+    st.markdown("<div class='guide-heading'>Metric definitions</div>", unsafe_allow_html=True)
+    guide_table = pd.DataFrame(
+        [(metric, f"{calculation} · Preferred direction: {direction}") for metric, calculation, direction in guide_rows],
+        columns=["Metric", "Calculation and ranking direction"],
+    )
+    st.dataframe(guide_table, use_container_width=True, hide_index=True, height=430)
+    guide_left, guide_right = st.columns(2)
     with guide_left:
-        st.markdown("<div class='guide-heading'>Metric definitions</div>", unsafe_allow_html=True)
-        guide_table = pd.DataFrame(guide_rows, columns=["Metric", "Calculation", "Higher / lower preferred"])
-        st.dataframe(guide_table, use_container_width=True, hide_index=True, height=430)
-    with guide_right:
-        st.markdown("<div class='guide-heading'>How to read the screen</div>", unsafe_allow_html=True)
         st.markdown(
-            "<div class='guide-note'>"
-            "<strong>Composite rating.</strong> The app averages the favorable-direction percentile ranks of the selected metrics. "
+            "<div class='guide-note'><strong>Composite rating.</strong> The app averages the favorable-direction percentile ranks of the selected metrics. "
             "With sector comparison enabled, metrics are standardized relative to each company’s sector before ranking.<br><br>"
-            "<strong>F-score.</strong> Missing signals are omitted from the Piotroski-style score.<br><br>"
-            "<strong>Coverage.</strong> A dash means Yahoo Finance did not provide enough annual statement inputs to calculate that value. "
+            "<strong>F-score.</strong> Missing signals are omitted from the Piotroski-style score.</div>",
+            unsafe_allow_html=True,
+        )
+    with guide_right:
+        st.markdown(
+            "<div class='guide-note'><strong>Coverage.</strong> A dash means Yahoo Finance did not provide enough annual statement inputs to calculate that value. "
             "The original Altman Z model is less meaningful for financial companies.<br><br>"
-            "<strong>Prices.</strong> Historical performance charts use Yahoo Finance adjusted prices. This app is a research tool."
-            "</div>",
+            "<strong>Prices.</strong> Historical performance charts use Yahoo Finance adjusted prices. This app is a research tool.</div>",
             unsafe_allow_html=True,
         )
