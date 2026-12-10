@@ -1,5 +1,4 @@
 import math
-import os
 
 import numpy as np
 import pandas as pd
@@ -57,20 +56,9 @@ st.markdown(
 )
 
 
-def get_sec_contact_email():
-    try:
-        return str(st.secrets.get("SEC_CONTACT_EMAIL", "") or os.getenv("SEC_CONTACT_EMAIL", "")).strip()
-    except Exception:
-        return os.getenv("SEC_CONTACT_EMAIL", "").strip()
-
-
-sec_contact_email = get_sec_contact_email()
-
-
 @st.cache_data(ttl=28800, show_spinner=False)
-def load_fundamentals(data_source_version='sec-xbrl-v3', contact_email=''):
-    return fetch_universe(contact_email)
-
+def load_fundamentals(data_source_version="yahoo-v1"):
+    return fetch_universe()
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def load_prices(tickers, period):
@@ -79,29 +67,29 @@ def load_prices(tickers, period):
 
 with st.sidebar:
     st.title("Compound")
-    st.caption("SEC filings · Yahoo prices")
+    st.caption("Yahoo Finance fundamentals and prices")
     st.markdown("### Build your screen")
     if st.button("Refresh S&P 500 data", type="primary", use_container_width=True):
         load_fundamentals.clear()
         try:
-            st.session_state.universe = fetch_universe(sec_contact_email)
+            st.session_state.universe = fetch_universe()
         except Exception as exc:
             st.error(str(exc))
 
 if "universe" not in st.session_state:
-    with st.spinner("Loading SEC annual fundamentals and current share prices…"):
+    with st.spinner("Loading Yahoo Finance annual statements…"):
         try:
-            st.session_state.universe = load_fundamentals(contact_email=sec_contact_email)
+            st.session_state.universe = load_fundamentals()
         except Exception as exc:
             st.error("Could not load the universe: " + str(exc))
 if "universe" not in st.session_state:
     st.stop()
 
 # Streamlit keeps session_state when the source code updates. Clear the old Yahoo-only
-# table once so the new SEC fundamentals are fetched in this session.
-if st.session_state.get("universe_version") != "sec-xbrl-v2":
+# table once so Yahoo Finance is fetched again in this session.
+if st.session_state.get("universe_version") != "yahoo-v1":
     st.session_state.pop("universe", None)
-    st.session_state["universe_version"] = "sec-xbrl-v2"
+    st.session_state["universe_version"] = "yahoo-v1"
 
 df = st.session_state.universe.copy()
 for _, (key, _) in METRICS.items():
@@ -192,7 +180,7 @@ top = rankable.iloc[0] if len(rankable) else None
 st.markdown(
     """
     <div class="hero">
-      <div class="hero-kicker">SEC EDGAR fundamentals · S&P 500</div>
+      <div class="hero-kicker">Yahoo Finance fundamentals · S&P 500</div>
       <h1>Quality, cash flow & value — in one view.</h1>
       <p>Screen the companies shaping the market, then compare their long-term performance.</p>
     </div>
@@ -200,7 +188,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.markdown(
-    "<div class='source-line'>Annual financials from SEC XBRL · Historical prices and latest share prices from Yahoo Finance · "
+    "<div class='source-line'>Annual financials and historical prices from Yahoo Finance · "
     + str(data_coverage)
     + " companies in the current screen have at least one usable fundamental metric.</div>",
     unsafe_allow_html=True,
@@ -305,18 +293,18 @@ with rankings_tab:
     st.download_button("Download filtered companies as CSV", csv, "compound-sp500-screen.csv", "text/csv")
     with st.expander("Data diagnostics"):
         if "data_error" in ranked and ranked["data_error"].notna().any():
-            st.caption("Some companies have partial filings, unusual tags, or missing current prices.")
+            st.caption("Some companies have missing Yahoo statements or profile fields.")
             st.dataframe(
                 ranked.loc[ranked["data_error"].notna(), ["ticker", "company", "data_error"]].head(20),
                 use_container_width=True,
                 hide_index=True,
             )
-        request_errors = df.attrs.get("sec_request_errors", [])
+        request_errors = []
         if request_errors:
-            st.caption(f"{df.attrs.get('sec_requests_failed', len(request_errors))} SEC frame requests failed. Sample:")
+            st.caption(f"{df.attrs.get('sec_requests_failed', len(request_errors))} Yahoo Finance data requests failed. Sample:")
             st.code("\n".join(request_errors))
         if not ranked[metric_keys].notna().any().any():
-            st.warning("No usable fundamentals are in this result. Check whether SEC XBRL requests succeeded and loosen the filters.")
+            st.warning("Yahoo Finance returned no usable fundamentals for this result. See diagnostics.")
 
 with performance_tab:
     st.subheader("Performance comparison")
@@ -449,5 +437,5 @@ with st.expander("Metric guide and data notes"):
         "Asset growth = annual change in assets, with lower growth ranked favorably. The 0–9 F-score is a Piotroski-style score built from available profitability, "
         "accrual, leverage, liquidity, share-count, margin, and turnover signals; missing signals are omitted. SNOA = (assets − cash − operating liabilities) / assets. "
         "Altman Z uses the original public-company formula and is less meaningful for financial companies. Book/market = shareholder equity / market capitalization. "
-        "Fundamentals use standard SEC XBRL tags; company extensions may be missing. Historical price charts use Yahoo Finance. Research tool only."
+        "Fundamentals use standard Yahoo Finance statement fields; company extensions may be missing. Historical price charts use Yahoo Finance. Research tool only."
     )
