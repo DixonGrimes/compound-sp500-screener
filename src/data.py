@@ -35,11 +35,34 @@ def calc(info,inc,bal,cash):
  f=sum(int(x) for x in tests if x is not None) if any(x is not None for x in tests) else np.nan
  return dict(op_profit=div(op,eq),accruals=accr,roa=roa,cashgen=div(cfo,assets),gross_margin=gm,lev=lev,asset_growth=growth,f_score=f,snoa=snoa,z_score=z,btm=div(eq,cap),market_cap=cap)
 def one(row):
+ t=yf.Ticker(row["ticker"]);issues=[]
+ try:info=t.get_info() or {}
+ except Exception as exc:
+  info={}
+  issues.append("profile "+str(exc)[:100])
  try:
-  t=yf.Ticker(row["ticker"]);info=t.get_info() or {}
-  result=calc(info,t.income_stmt,t.balance_sheet,t.cashflow)
-  return dict(row,**result,company=info.get("shortName") or row["company"],sector=info.get("sector") or row["sector"])
- except Exception as e:return dict(row,error=str(e)[:120])
+  cap=float(info.get("marketCap",np.nan))
+ except (TypeError,ValueError):cap=np.nan
+ if not np.isfinite(cap):
+  try:
+   fast=t.fast_info
+   cap=float(fast.get("market_cap",np.nan))
+   info["marketCap"]=cap
+  except Exception as exc:issues.append("market cap "+str(exc)[:100])
+ def statement(name):
+  try:return getattr(t,name)
+  except Exception as exc:
+   issues.append(name+" "+str(exc)[:100])
+   return None
+ income=statement("income_stmt")
+ balance=statement("balance_sheet")
+ cashflow=statement("cashflow")
+ result=calc(info,income,balance,cashflow)
+ row_out={**row,**result}
+ row_out["company"]=info.get("shortName") or row["company"]
+ row_out["sector"]=info.get("sector") or row["sector"]
+ if issues:row_out["data_error"]=" | ".join(issues)
+ return row_out
 def fetch_universe():
  url="https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
  try:
@@ -49,7 +72,7 @@ def fetch_universe():
  m=tables[0]
  m=m.rename(columns={"Symbol":"ticker","Security":"company","GICS Sector":"sector"})
  m["ticker"]=m.ticker.str.replace(".","-",regex=False);rows=m[["ticker","company","sector"]].to_dict("records");out=[]
- with ThreadPoolExecutor(max_workers=8) as pool:
+ with ThreadPoolExecutor(max_workers=4) as pool:
   fs=[pool.submit(one,x) for x in rows]
   for f in as_completed(fs):out.append(f.result())
  return pd.DataFrame(out).sort_values("ticker").reset_index(drop=True)
