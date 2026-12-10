@@ -57,7 +57,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=28800, show_spinner=False)
-def load_fundamentals(data_source_version="yahoo-v1"):
+def load_fundamentals(data_source_version="yahoo-v2"):
     return fetch_universe()
 
 @st.cache_data(ttl=1200, show_spinner=False)
@@ -65,9 +65,9 @@ def load_prices(tickers, period):
     return get_prices(list(tickers), period)
 
 
-if st.session_state.get("universe_version") != "yahoo-v1":
+if st.session_state.get("universe_version") != "yahoo-v2":
     st.session_state.pop("universe", None)
-    st.session_state["universe_version"] = "yahoo-v1"
+    st.session_state["universe_version"] = "yahoo-v2"
 
 
 with st.sidebar:
