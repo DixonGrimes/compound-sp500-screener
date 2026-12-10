@@ -6,7 +6,22 @@ import streamlit as st
 from src.data import METRICS,fetch_universe,get_prices
 
 st.set_page_config(page_title="Compound | S&P 500",page_icon="C",layout="wide")
-st.markdown("<style>.stApp{background:#f5f8f6}.block-container{max-width:1450px}.hero{background:linear-gradient(120deg,#102c25,#26785f);padding:28px 34px;border-radius:20px;color:white}.hero h1{color:white}.hero p{color:#cce3d8}.card{background:white;padding:16px;border-radius:14px;border:1px solid #e2eae5}.head{font-size:1.25rem;font-weight:700;color:#17372d;margin-top:22px}</style>",unsafe_allow_html=True)
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+:root{--forest:#12372e;--green:#16846b;--ink:#1c3028;--muted:#718178}
+html,body,[class*="css"]{font-family:'DM Sans',sans-serif}
+.stApp{background:#f3f6f3;color:var(--ink)}.block-container{max-width:1480px;padding-top:1.4rem;padding-bottom:3rem}
+[data-testid="stSidebar"]{background:#fbfdfb;border-right:1px solid #dfe8e2}h1,h2,h3{font-family:'Manrope',sans-serif;letter-spacing:-.035em;color:var(--forest)}
+.hero{background:radial-gradient(circle at 85% 15%,#3e9770 0,transparent 28%),linear-gradient(115deg,#102b24,#164c3c 64%,#226a50);padding:34px 38px;border-radius:24px;color:#f5fff8;margin:0 0 22px;box-shadow:0 14px 34px #12372e18;position:relative;overflow:hidden}
+.hero:after{content:'◒';position:absolute;right:6%;top:-75px;font-size:260px;line-height:1;color:#fff;opacity:.07}
+.hero h1{font-size:2.35rem;color:white;margin:.35rem 0}.hero p{color:#d0e6d9;margin:0}.hero small{color:#a8dec0;text-transform:uppercase;letter-spacing:.16em;font-weight:700}
+.card{background:linear-gradient(145deg,#fff,#fafffc);padding:18px 20px;border-radius:17px;border:1px solid #e1eae4;box-shadow:0 5px 18px #153c2c09;min-height:112px}
+.card b{font-size:.78rem;text-transform:uppercase;letter-spacing:.08em;color:#73837a}.card h2{font-size:1.65rem;margin:.55rem 0 0;color:#143c30}
+.head{font-size:1.25rem;font-weight:800;color:#173b30;margin:22px 0 4px}
+.stTabs [data-baseweb="tab-list"]{gap:8px}.stTabs [data-baseweb="tab"]{background:#edf3ef;border-radius:11px 11px 0 0;padding:10px 18px;color:#52655b;font-weight:700}.stTabs [aria-selected="true"]{background:white;color:#147457}
+div[data-testid="stDataFrame"]{border:1px solid #dfe8e2;border-radius:14px;overflow:hidden}div[data-testid="stExpander"]{background:white;border:1px solid #e1e9e3;border-radius:12px}
+</style>""",unsafe_allow_html=True)
 
 @st.cache_data(ttl=28800,show_spinner=False)
 def load_data():return fetch_universe()
