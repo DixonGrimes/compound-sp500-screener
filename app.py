@@ -86,6 +86,12 @@ if "universe" not in st.session_state:
 if "universe" not in st.session_state:
     st.stop()
 
+# Streamlit keeps session_state when the source code updates. Clear the old Yahoo-only
+# table once so the new SEC fundamentals are fetched in this session.
+if st.session_state.get("universe_version") != "sec-xbrl-v2":
+    st.session_state.pop("universe", None)
+    st.session_state["universe_version"] = "sec-xbrl-v2"
+
 df = st.session_state.universe.copy()
 for _, (key, _) in METRICS.items():
     if key not in df:
