@@ -65,7 +65,6 @@ def _gather(specs,periods):
       cik=int(fact["cik"]);end=pd.Timestamp(fact["end"]);v=float(fact["val"])
      except (KeyError,TypeError,ValueError):continue
      result[name].setdefault(cik,[]).append({"end":end,"start":pd.Timestamp(fact["start"]) if fact.get("start") else None,"value":v,"tag":tag})
-    if facts:break
  return result
 
 def _annual_pair(rows):
