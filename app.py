@@ -236,7 +236,7 @@ st.markdown(
 
 
 @st.cache_data(ttl=28800, show_spinner=False)
-def load_fundamentals(data_source_version="yahoo-v2"):
+def load_fundamentals(data_source_version="yahoo-v3"):
     return fetch_universe()
 
 @st.cache_data(ttl=1200, show_spinner=False)
@@ -244,9 +244,9 @@ def load_prices(tickers, period):
     return get_prices(list(tickers), period)
 
 
-if st.session_state.get("universe_version") != "yahoo-v2":
+if st.session_state.get("universe_version") != "yahoo-v3":
     st.session_state.pop("universe", None)
-    st.session_state["universe_version"] = "yahoo-v2"
+    st.session_state["universe_version"] = "yahoo-v3"
 
 
 with st.sidebar:
@@ -616,8 +616,8 @@ with st.expander("Metric guide and data notes"):
         ("Cash generation", "Operating cash flow ÷ assets", "Higher"),
         ("Gross margin", "Gross profit ÷ revenue; otherwise (revenue − cost of revenue) ÷ revenue", "Higher"),
         ("Liabilities / assets", "Total liabilities ÷ total assets", "Lower"),
-        ("Asset growth", "(Current assets ÷ prior-year assets) − 1", "Lower"),
-        ("F-score", "0–9 Piotroski-style score from available profitability, accrual, leverage, liquidity, share-count, margin, and turnover signals", "Higher"),
+        ("Asset growth", "(Current total assets ÷ prior-year total assets) − 1", "Lower"),
+        ("F-score", "Piotroski nine-signal score: profitability, cash flow, leverage, liquidity, share issuance, gross margin, and asset turnover", "Higher"),
         ("SNOA", "(Assets − cash − operating liabilities) ÷ assets", "Lower"),
         ("Altman Z-score", "1.2 × working capital/assets + 1.4 × retained earnings/assets + 3.3 × operating income/assets + 0.6 × market cap/total liabilities + revenue/assets", "Higher"),
         ("Book / market", "Shareholder equity ÷ market capitalization", "Higher"),
@@ -640,7 +640,7 @@ with st.expander("Metric guide and data notes"):
         st.markdown(
             "<div class='guide-note'><strong>Composite rating.</strong> The app averages the favorable-direction percentile ranks of the selected metrics. "
             "With sector comparison enabled, metrics are standardized relative to each company’s sector before ranking.<br><br>"
-            "<strong>F-score.</strong> Missing signals are omitted from the Piotroski-style score.</div>",
+            "<strong>F-score.</strong> All nine inputs must be available for a comparable Piotroski score; otherwise it is shown as missing.</div>",
             unsafe_allow_html=True,
         )
     with guide_right:
