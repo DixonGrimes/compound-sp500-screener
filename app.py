@@ -9,47 +9,65 @@ import streamlit as st
 
 from src.data import METRICS, fetch_universe, get_prices
 
-# Transparent screening heuristics for the optional Buy / Hold / Sell view.
-# These do not change the app's existing composite ranking calculations.
-SIGNAL_RULES = {
-    "op_profit": ("≥ 15%", "< 0%", lambda value: value >= 0.15, lambda value: value < 0),
-    "accruals": ("≤ 0%", "≥ 5%", lambda value: value <= 0, lambda value: value >= 0.05),
-    "roa": ("≥ 5%", "< 0%", lambda value: value >= 0.05, lambda value: value < 0),
-    "cashgen": ("≥ 8%", "< 0%", lambda value: value >= 0.08, lambda value: value < 0),
-    "gross_margin": ("≥ 40%", "< 20%", lambda value: value >= 0.40, lambda value: value < 0.20),
-    "lev": ("≤ 50%", "≥ 80%", lambda value: value <= 0.50, lambda value: value >= 0.80),
-    "asset_growth": ("0% to 20%", "< -20% or > 30%", lambda value: 0 <= value <= 0.20, lambda value: value < -0.20 or value > 0.30),
-    "f_score": ("≥ 7 / 9", "≤ 2 / 9", lambda value: value >= 7, lambda value: value <= 2),
-    "snoa": ("≤ 20%", "≥ 50%", lambda value: value <= 0.20, lambda value: value >= 0.50),
-    "z_score": ("≥ 3.0", "< 1.8", lambda value: value >= 3.0, lambda value: value < 1.8),
-    "btm": ("≥ 10%", "< 2%", lambda value: value >= 0.10, lambda value: value < 0.02),
+# Buy / Hold / Sell cutoffs are screening heuristics; users can adjust them in the Signals tab.
+PERCENT_METRICS = {"op_profit", "accruals", "roa", "cashgen", "gross_margin", "lev", "asset_growth", "snoa", "btm"}
+DEFAULT_CUTOFFS = {
+    "op_profit": {"direction": "higher", "buy": 0.25, "sell": 0.05},
+    "accruals": {"direction": "lower", "buy": -0.02, "sell": 0.02},
+    "roa": {"direction": "higher", "buy": 0.10, "sell": 0.02},
+    "cashgen": {"direction": "higher", "buy": 0.12, "sell": 0.02},
+    "gross_margin": {"direction": "higher", "buy": 0.50, "sell": 0.30},
+    "lev": {"direction": "lower", "buy": 0.40, "sell": 0.70},
+    "asset_growth": {"direction": "range", "buy_min": 0.00, "buy_max": 0.15, "sell_low": -0.10, "sell_high": 0.25},
+    "f_score": {"direction": "higher", "buy": 8, "sell": 3},
+    "snoa": {"direction": "lower", "buy": 0.10, "sell": 0.40},
+    "z_score": {"direction": "higher", "buy": 3.5, "sell": 2.0},
+    "btm": {"direction": "higher", "buy": 0.15, "sell": 0.03},
 }
 
 
-def metric_signal(metric_key, value):
+def metric_signal(metric_key, value, cutoffs):
     if pd.isna(value) or not np.isfinite(value):
         return "Missing"
-    _, _, is_buy, is_sell = SIGNAL_RULES[metric_key]
-    if is_buy(value):
-        return "Buy"
-    if is_sell(value):
-        return "Sell"
+    rule = cutoffs[metric_key]
+    if rule["direction"] == "range":
+        if rule["buy_min"] <= value <= rule["buy_max"]:
+            return "Buy"
+        if value < rule["sell_low"] or value > rule["sell_high"]:
+            return "Sell"
+        return "Hold"
+    if rule["direction"] == "higher":
+        if value >= rule["buy"]:
+            return "Buy"
+        if value <= rule["sell"]:
+            return "Sell"
+    else:
+        if value <= rule["buy"]:
+            return "Buy"
+        if value >= rule["sell"]:
+            return "Sell"
     return "Hold"
 
 
-SIGNAL_CUTOFFS = [
-    ("Operating profitability", "≥ 15%", "< 0%", "0% to <15%"),
-    ("Earnings vs cash flow", "≤ 0%", "≥ 5%", ">0% to <5%"),
-    ("Profit on beginning assets", "≥ 5%", "< 0%", "0% to <5%"),
-    ("Cash generation", "≥ 8%", "< 0%", "0% to <8%"),
-    ("Gross margin", "≥ 40%", "< 20%", "20% to <40%"),
-    ("Liabilities / assets", "≤ 50%", "≥ 80%", ">50% to <80%"),
-    ("Asset growth", "0% to 20%", "< -20% or > 30%", "Decline of 20% to 0%, or >20% to 30% growth"),
-    ("F-score", "≥ 7 / 9", "≤ 2 / 9", "3 / 9 to 6 / 9"),
-    ("SNOA", "≤ 20%", "≥ 50%", ">20% to <50%"),
-    ("Altman Z-score", "≥ 3.0", "< 1.8", "1.8 to <3.0"),
-    ("Book / market", "≥ 10%", "< 2%", "2% to <10%"),
-]
+def cutoff_widget_key(metric_key, field):
+    return f"signal_cutoff_{metric_key}_{field}"
+
+
+def reset_signal_cutoffs():
+    for metric_key, rule in DEFAULT_CUTOFFS.items():
+        for field in rule:
+            if field != "direction":
+                st.session_state.pop(cutoff_widget_key(metric_key, field), None)
+
+
+def show_cutoff_value(metric_key, value):
+    if metric_key in PERCENT_METRICS:
+        return f"{value * 100:g}%"
+    if metric_key == "f_score":
+        return f"{value:.0f} / 9"
+    return f"{value:.2f}"
+
+
 
 st.set_page_config(page_title="Compound | S&P 500", page_icon="◒", layout="wide")
 
@@ -393,10 +411,31 @@ if rank_columns:
     ranked.loc[ranked["metrics_present"] < minimum_coverage, "rank_score"] = np.nan
 ranked = ranked.sort_values("rank_score", ascending=False, na_position="last")
 
+active_cutoffs = {}
+invalid_cutoffs = []
+for metric_key, default_rule in DEFAULT_CUTOFFS.items():
+    rule = dict(default_rule)
+    for field, default_value in default_rule.items():
+        if field != "direction":
+            input_value = st.session_state.get(cutoff_widget_key(metric_key, field), default_value)
+            rule[field] = input_value / 100 if metric_key in PERCENT_METRICS else input_value
+    if rule["direction"] == "higher" and rule["buy"] <= rule["sell"]:
+        invalid_cutoffs.append(metric_key)
+        rule = dict(default_rule)
+    elif rule["direction"] == "lower" and rule["buy"] >= rule["sell"]:
+        invalid_cutoffs.append(metric_key)
+        rule = dict(default_rule)
+    elif rule["direction"] == "range" and not (
+        rule["sell_low"] < rule["buy_min"] <= rule["buy_max"] < rule["sell_high"]
+    ):
+        invalid_cutoffs.append(metric_key)
+        rule = dict(default_rule)
+    active_cutoffs[metric_key] = rule
+
 signal_votes = pd.DataFrame(index=ranked.index)
 for label in selected_metrics:
     metric_key = METRICS[label][0]
-    signal_votes[label] = ranked[metric_key].map(lambda value: metric_signal(metric_key, value))
+    signal_votes[label] = ranked[metric_key].map(lambda value: metric_signal(metric_key, value, active_cutoffs))
 ranked["signal_metrics_present"] = signal_votes.ne("Missing").sum(axis=1) if len(selected_metrics) else 0
 ranked["signal_buy_votes"] = signal_votes.eq("Buy").sum(axis=1) if len(selected_metrics) else 0
 ranked["signal_sell_votes"] = signal_votes.eq("Sell").sum(axis=1) if len(selected_metrics) else 0
@@ -595,15 +634,81 @@ with signals_tab:
         signal_table = signal_table.sort_values(["_order", "Buy votes", "_score_sort"], ascending=[True, False, False], na_position="last").drop(columns=["_order", "_score_sort"])
         st.dataframe(signal_table, use_container_width=True, hide_index=True, height=380)
 
-    st.markdown("#### Metric cutoffs")
+    st.markdown("#### Customize metric cutoffs")
     st.markdown(
-        "<div class='section-note'>These are simple fixed screening heuristics for this project, not universal investment standards. "
-        "They can produce different results across industries; use the sector filter and review underlying values before drawing conclusions.</div>",
+        "<div class='section-note'>Adjust the recommended defaults below. Percentage metrics use percent units, while F-score uses points out of 9 and Altman Z-score uses score points. "
+        "Changes apply to the current screen and remain for this app session.</div>",
         unsafe_allow_html=True,
     )
-    cutoff_table = pd.DataFrame(SIGNAL_CUTOFFS, columns=["Metric", "Buy", "Sell", "Hold"])
+    st.button("Reset to recommended defaults", key="reset_signal_cutoffs", on_click=reset_signal_cutoffs)
+    if invalid_cutoffs:
+        invalid_names = [label for label, (key, _) in METRICS.items() if key in invalid_cutoffs]
+        st.warning("For " + ", ".join(invalid_names) + ", the Buy and Sell ranges overlap. The recommended defaults are being used until the cutoffs are ordered correctly.")
+
+    for label, (metric_key, _) in METRICS.items():
+        default_rule = DEFAULT_CUTOFFS[metric_key]
+        with st.expander(label):
+            if default_rule["direction"] == "range":
+                st.caption("Buy applies inside the growth range. Sell applies below the lower limit or above the upper limit.")
+                fields = ["buy_min", "buy_max", "sell_low", "sell_high"]
+                names = ["Buy minimum (%)", "Buy maximum (%)", "Sell below (%)", "Sell above (%)"]
+                columns = st.columns(4)
+                for column, field, name in zip(columns, fields, names):
+                    column.number_input(
+                        name,
+                        value=default_rule[field] * 100,
+                        step=1.0,
+                        format="%.1f",
+                        key=cutoff_widget_key(metric_key, field),
+                    )
+            else:
+                buy_column, sell_column = st.columns(2)
+                is_percent = metric_key in PERCENT_METRICS
+                suffix = " (%)" if is_percent else (" (out of 9)" if metric_key == "f_score" else "")
+                step = 1.0 if is_percent or metric_key == "f_score" else 0.1
+                number_format = "%.1f" if is_percent else ("%.0f" if metric_key == "f_score" else "%.2f")
+                buy_name = "Buy at or above" if default_rule["direction"] == "higher" else "Buy at or below"
+                sell_name = "Sell at or below" if default_rule["direction"] == "higher" else "Sell at or above"
+                scale = 100 if is_percent else 1
+                buy_column.number_input(
+                    buy_name + suffix,
+                    value=default_rule["buy"] * scale,
+                    step=step,
+                    format=number_format,
+                    key=cutoff_widget_key(metric_key, "buy"),
+                    min_value=0.0 if metric_key == "f_score" else None,
+                    max_value=9.0 if metric_key == "f_score" else None,
+                )
+                sell_column.number_input(
+                    sell_name + suffix,
+                    value=default_rule["sell"] * scale,
+                    step=step,
+                    format=number_format,
+                    key=cutoff_widget_key(metric_key, "sell"),
+                    min_value=0.0 if metric_key == "f_score" else None,
+                    max_value=9.0 if metric_key == "f_score" else None,
+                )
+
+    st.markdown("#### Active metric cutoffs")
+    cutoff_rows = []
+    for label, (metric_key, _) in METRICS.items():
+        rule = active_cutoffs[metric_key]
+        if rule["direction"] == "range":
+            buy_text = show_cutoff_value(metric_key, rule["buy_min"]) + " to " + show_cutoff_value(metric_key, rule["buy_max"])
+            sell_text = "< " + show_cutoff_value(metric_key, rule["sell_low"]) + " or > " + show_cutoff_value(metric_key, rule["sell_high"])
+            hold_text = show_cutoff_value(metric_key, rule["sell_low"]) + " to < " + show_cutoff_value(metric_key, rule["buy_min"]) + ", or > " + show_cutoff_value(metric_key, rule["buy_max"]) + " to " + show_cutoff_value(metric_key, rule["sell_high"])
+        elif rule["direction"] == "higher":
+            buy_text = "≥ " + show_cutoff_value(metric_key, rule["buy"])
+            sell_text = "≤ " + show_cutoff_value(metric_key, rule["sell"])
+            hold_text = "Between the Buy and Sell cutoffs"
+        else:
+            buy_text = "≤ " + show_cutoff_value(metric_key, rule["buy"])
+            sell_text = "≥ " + show_cutoff_value(metric_key, rule["sell"])
+            hold_text = "Between the Buy and Sell cutoffs"
+        cutoff_rows.append((label, buy_text, sell_text, hold_text))
+    cutoff_table = pd.DataFrame(cutoff_rows, columns=["Metric", "Buy", "Sell", "Hold"])
     st.dataframe(cutoff_table, use_container_width=True, hide_index=True)
-    st.caption("A dash means Yahoo Finance did not provide enough information for that metric. Missing metrics do not cast a vote. Screening labels are not personalized investment advice.")
+    st.caption("A dash means Yahoo Finance did not provide enough information for that metric. Missing metrics do not cast a vote. Screening cutoffs are project heuristics, not personalized investment advice.")
 
 
 with performance_tab:
