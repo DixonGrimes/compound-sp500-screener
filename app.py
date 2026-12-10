@@ -24,20 +24,20 @@ div[data-testid="stDataFrame"]{border:1px solid #dfe8e2;border-radius:14px;overf
 </style>""",unsafe_allow_html=True)
 
 @st.cache_data(ttl=28800,show_spinner=False)
-def load_data():return fetch_universe()
+def load_fundamentals(data_source_version="sec-xbrl-v1"):return fetch_universe()
 @st.cache_data(ttl=1200,show_spinner=False)
 def load_prices(ts,period):return get_prices(list(ts),period)
 
 with st.sidebar:
  st.title("Compound")
- st.caption("Fundamentals, in context")
+ st.caption("SEC filings · Yahoo prices")
  if st.button("Refresh S&P 500 data",type="primary",use_container_width=True):
-  load_data.clear()
+  load_fundamentals.clear()
   try:st.session_state.universe=fetch_universe()
   except Exception as e:st.error(str(e))
 if "universe" not in st.session_state:
  with st.spinner("Loading annual fundamentals from Yahoo Finance..."):
-  try:st.session_state.universe=load_data()
+  try:st.session_state.universe=load_fundamentals()
   except Exception as e:st.error("Could not load the universe: "+str(e))
 if "universe" not in st.session_state:st.stop()
 df=st.session_state.universe.copy()
@@ -45,7 +45,7 @@ for _,(key,_) in METRICS.items():
  if key not in df:df[key]=np.nan
 if "market_cap" not in df:df["market_cap"]=np.nan
 if not pd.to_numeric(df["market_cap"],errors="coerce").notna().any():
- st.warning("The company list loaded, but Yahoo Finance returned no market-cap values. The market-cap filter is disabled until data is available.")
+ st.warning("Market capitalization could not be calculated from SEC share counts and Yahoo prices. The market-cap filter is disabled for now.")
 def display_value(x):return "—" if pd.isna(x) else format(x,".1%") if abs(x)<2 else format(x,".1f")
 with st.sidebar:
  st.markdown("---")
@@ -83,7 +83,7 @@ ranked["rank_score"]=ranked[rank_cols].mean(axis=1) if rank_cols else np.nan
 ranked=ranked.sort_values("rank_score",ascending=False,na_position="last")
 metric_keys=[item[0] for item in METRICS.values()]
 data_coverage=int(ranked[metric_keys].notna().any(axis=1).sum()) if len(ranked) else 0
-if len(ranked) and data_coverage==0:st.warning("Company names loaded, but Yahoo Finance did not return fundamentals. Open Data diagnostics below for the request errors.")
+if len(ranked) and data_coverage==0:st.warning("The company list loaded, but SEC XBRL returned no usable fundamentals. Open Data diagnostics below.")
 st.markdown("<div class='hero'><small>COMPOUND / S&P 500 FUNDAMENTALS</small><h1>Quality, cash flow & value — in one view.</h1><p>Compare the financial strength of the companies shaping the market.</p></div>",unsafe_allow_html=True)
 top=ranked.iloc[0] if len(ranked) else None
 cards=st.columns(4)
@@ -104,7 +104,7 @@ table["Rank score"]=ranked.rank_score.map(lambda x:"—" if pd.isna(x) else form
 st.dataframe(table,use_container_width=True,hide_index=True,height=420)
 with st.expander("Data diagnostics"):
  if "data_error" in ranked and ranked.data_error.notna().any():
-  st.caption("Sample Yahoo Finance errors. Profile lookup failures no longer stop statement requests.")
+  st.caption("Sample SEC XBRL coverage issues. Some nonstandard company tags may not map to standard US-GAAP facts.")
   st.dataframe(ranked.loc[ranked.data_error.notna(),["ticker","data_error"]].head(12),use_container_width=True,hide_index=True)
  else:st.caption("No request errors were recorded for the visible companies.")
 st.markdown("<div class='head'>Performance comparison</div>",unsafe_allow_html=True)
