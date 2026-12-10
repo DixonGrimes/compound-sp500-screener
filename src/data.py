@@ -31,7 +31,7 @@ def calc(info,inc,bal,cash):
  growth=div(assets,old)-1 if np.isfinite(old) else np.nan
  wc=ca-cl if np.isfinite(ca) and np.isfinite(cl) else np.nan;ret=b(["Retained Earnings"]);z=np.nan
  if all(np.isfinite(x) for x in [wc,ret,op,rev,assets,cap,liab]) and assets and liab:z=1.2*wc/assets+1.4*ret/assets+3.3*op/assets+.6*cap/liab+rev/assets
- tests=[roa>0 if np.isfinite(roa) else None,cfo>0 if np.isfinite(cfo) else None,div(cfo,assets)>roa if np.isfinite(roa) else None,div(liab,assets)<div(liab,old) if np.isfinite(old) else None,div(ca,cl)>1 if np.isfinite(ca) and cl else None,eq>0 if np.isfinite(eq) else None,gm>0 if np.isfinite(gm) else None,div(rev,assets)>div(rev,old) if np.isfinite(old) else None,True if np.isfinite(info.get("sharesOutstanding",np.nan)) else None]
+ tests=[roa>0 if np.isfinite(roa) else None,cfo>0 if np.isfinite(cfo) else None,div(cfo,assets)>roa if np.isfinite(roa) else None,div(liab,assets)<div(liab,old) if np.isfinite(old) else None,div(ca,cl)>1 if np.isfinite(ca) and cl else None,eq>0 if np.isfinite(eq) else None,gm>0 if np.isfinite(gm) else None,div(rev,assets)>div(rev,old) if np.isfinite(old) else None]
  f=sum(int(x) for x in tests if x is not None) if any(x is not None for x in tests) else np.nan
  return dict(op_profit=div(op,eq),accruals=accr,roa=roa,cashgen=div(cfo,assets),gross_margin=gm,lev=lev,asset_growth=growth,f_score=f,snoa=snoa,z_score=z,btm=div(eq,cap),market_cap=cap)
 def one(row):
