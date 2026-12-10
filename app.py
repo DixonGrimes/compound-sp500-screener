@@ -9,6 +9,48 @@ import streamlit as st
 
 from src.data import METRICS, fetch_universe, get_prices
 
+# Transparent screening heuristics for the optional Buy / Hold / Sell view.
+# These do not change the app's existing composite ranking calculations.
+SIGNAL_RULES = {
+    "op_profit": ("≥ 15%", "< 0%", lambda value: value >= 0.15, lambda value: value < 0),
+    "accruals": ("≤ 0%", "≥ 5%", lambda value: value <= 0, lambda value: value >= 0.05),
+    "roa": ("≥ 5%", "< 0%", lambda value: value >= 0.05, lambda value: value < 0),
+    "cashgen": ("≥ 8%", "< 0%", lambda value: value >= 0.08, lambda value: value < 0),
+    "gross_margin": ("≥ 40%", "< 20%", lambda value: value >= 0.40, lambda value: value < 0.20),
+    "lev": ("≤ 50%", "≥ 80%", lambda value: value <= 0.50, lambda value: value >= 0.80),
+    "asset_growth": ("0% to 20%", "< -20% or > 30%", lambda value: 0 <= value <= 0.20, lambda value: value < -0.20 or value > 0.30),
+    "f_score": ("≥ 7 / 9", "≤ 2 / 9", lambda value: value >= 7, lambda value: value <= 2),
+    "snoa": ("≤ 20%", "≥ 50%", lambda value: value <= 0.20, lambda value: value >= 0.50),
+    "z_score": ("≥ 3.0", "< 1.8", lambda value: value >= 3.0, lambda value: value < 1.8),
+    "btm": ("≥ 10%", "< 2%", lambda value: value >= 0.10, lambda value: value < 0.02),
+}
+
+
+def metric_signal(metric_key, value):
+    if pd.isna(value) or not np.isfinite(value):
+        return "Missing"
+    _, _, is_buy, is_sell = SIGNAL_RULES[metric_key]
+    if is_buy(value):
+        return "Buy"
+    if is_sell(value):
+        return "Sell"
+    return "Hold"
+
+
+SIGNAL_CUTOFFS = [
+    ("Operating profitability", "≥ 15%", "< 0%", "0% to <15%"),
+    ("Earnings vs cash flow", "≤ 0%", "≥ 5%", ">0% to <5%"),
+    ("Profit on beginning assets", "≥ 5%", "< 0%", "0% to <5%"),
+    ("Cash generation", "≥ 8%", "< 0%", "0% to <8%"),
+    ("Gross margin", "≥ 40%", "< 20%", "20% to <40%"),
+    ("Liabilities / assets", "≤ 50%", "≥ 80%", ">50% to <80%"),
+    ("Asset growth", "0% to 20%", "< -20% or > 30%", "Decline of 20% to 0%, or >20% to 30% growth"),
+    ("F-score", "≥ 7 / 9", "≤ 2 / 9", "3 / 9 to 6 / 9"),
+    ("SNOA", "≤ 20%", "≥ 50%", ">20% to <50%"),
+    ("Altman Z-score", "≥ 3.0", "< 1.8", "1.8 to <3.0"),
+    ("Book / market", "≥ 10%", "< 2%", "2% to <10%"),
+]
+
 st.set_page_config(page_title="Compound | S&P 500", page_icon="◒", layout="wide")
 
 st.markdown(
@@ -350,6 +392,29 @@ ranked["rank_score"] = ranked[rank_columns].mean(axis=1) if rank_columns else np
 if rank_columns:
     ranked.loc[ranked["metrics_present"] < minimum_coverage, "rank_score"] = np.nan
 ranked = ranked.sort_values("rank_score", ascending=False, na_position="last")
+
+signal_votes = pd.DataFrame(index=ranked.index)
+for label in selected_metrics:
+    metric_key = METRICS[label][0]
+    signal_votes[label] = ranked[metric_key].map(lambda value: metric_signal(metric_key, value))
+ranked["signal_metrics_present"] = signal_votes.ne("Missing").sum(axis=1) if len(selected_metrics) else 0
+ranked["signal_buy_votes"] = signal_votes.eq("Buy").sum(axis=1) if len(selected_metrics) else 0
+ranked["signal_sell_votes"] = signal_votes.eq("Sell").sum(axis=1) if len(selected_metrics) else 0
+
+
+def overall_signal(row):
+    available = int(row["signal_metrics_present"])
+    if available < minimum_coverage or available == 0:
+        return "Insufficient data"
+    votes_needed = math.ceil(0.60 * available)
+    if row["signal_buy_votes"] >= votes_needed and row["signal_buy_votes"] > row["signal_sell_votes"]:
+        return "Buy"
+    if row["signal_sell_votes"] >= votes_needed and row["signal_sell_votes"] > row["signal_buy_votes"]:
+        return "Sell"
+    return "Hold"
+
+
+ranked["signal_status"] = ranked.apply(overall_signal, axis=1)
 metric_keys = [value[0] for value in METRICS.values()]
 rankable = ranked[ranked["rank_score"].notna()]
 data_coverage = int(ranked[metric_keys].notna().any(axis=1).sum()) if len(ranked) else 0
@@ -378,8 +443,8 @@ kpis[1].metric("Companies with fundamentals", f"{data_coverage:,}", help="At lea
 kpis[2].metric("Highest rated", str(top["ticker"]) if top is not None else "—")
 kpis[3].metric("Median F-score", f"{ranked['f_score'].median():.0f} / 9" if ranked["f_score"].notna().any() else "—")
 
-overview_tab, rankings_tab, performance_tab, explore_tab = st.tabs(
-    ["Overview", "Rankings", "Performance", "Explore"]
+overview_tab, rankings_tab, signals_tab, performance_tab, explore_tab = st.tabs(
+    ["Overview", "Rankings", "Buy / Sell signals", "Performance", "Explore"]
 )
 
 with overview_tab:
@@ -443,7 +508,7 @@ with rankings_tab:
         "<div class='section-note'>All eleven raw metrics are shown. The composite score averages each selected metric’s favorable-direction rank, or its sector-relative z-score.</div>",
         unsafe_allow_html=True,
     )
-    display_columns = ["ticker", "company", "sector", "market_cap", "rank_score", "metrics_present"] + metric_keys
+    display_columns = ["ticker", "company", "sector", "market_cap", "signal_status", "signal_buy_votes", "signal_sell_votes", "rank_score", "metrics_present"] + metric_keys
     table = ranked[display_columns].copy()
     table = table.rename(
         columns={
@@ -452,6 +517,9 @@ with rankings_tab:
             "sector": "Sector",
             "market_cap": "Market cap",
             "rank_score": "Composite score",
+            "signal_status": "Buy / Sell status",
+            "signal_buy_votes": "Buy votes",
+            "signal_sell_votes": "Sell votes",
             "metrics_present": "Metrics used",
             **{key: label for label, (key, _) in METRICS.items()},
         }
@@ -479,6 +547,63 @@ with rankings_tab:
             )
         if not ranked[metric_keys].notna().any().any():
             st.warning("Yahoo Finance returned no usable fundamentals for this result. See diagnostics.")
+
+with signals_tab:
+    st.subheader("Buy / Hold / Sell signals")
+    st.markdown(
+        "<div class='section-note'>A screening label based on your selected metrics and the companies passing the sidebar filters.</div>",
+        unsafe_allow_html=True,
+    )
+    st.info(
+        "Each available selected metric votes Buy, Hold, or Sell using the cutoffs below. "
+        "An overall Buy or Sell requires at least 60% of available selected metrics to vote that way. "
+        "A company must also meet your minimum selected-data setting; otherwise it is marked Insufficient data. "
+        "Sector comparison changes composite ranking only; these absolute cutoffs stay the same."
+    )
+    status_counts = ranked["signal_status"].value_counts()
+    signal_cards = st.columns(4)
+    for column, label in zip(signal_cards, ["Buy", "Hold", "Sell", "Insufficient data"]):
+        column.metric(label, f"{int(status_counts.get(label, 0)):,}")
+
+    signal_left, signal_right = st.columns([1, 1.7])
+    with signal_left:
+        st.markdown("#### Signal mix")
+        mix = status_counts.reindex(["Buy", "Hold", "Sell", "Insufficient data"], fill_value=0)
+        mix_frame = mix.rename_axis("Signal").reset_index(name="Companies")
+        mix_figure = px.bar(
+            mix_frame,
+            x="Signal",
+            y="Companies",
+            color="Signal",
+            color_discrete_map={"Buy": "#16846b", "Hold": "#d4a72c", "Sell": "#c65353", "Insufficient data": "#9aa7a0"},
+        )
+        mix_figure.update_layout(template="plotly_white", height=330, showlegend=False, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(mix_figure, use_container_width=True)
+    with signal_right:
+        st.markdown("#### Companies in the current screen")
+        signal_table = ranked[["ticker", "company", "sector", "market_cap", "signal_status", "signal_buy_votes", "signal_sell_votes", "signal_metrics_present", "rank_score"]].copy()
+        signal_table = signal_table.rename(columns={
+            "ticker": "Ticker", "company": "Company", "sector": "Sector", "market_cap": "Market cap",
+            "signal_status": "Status", "signal_buy_votes": "Buy votes", "signal_sell_votes": "Sell votes",
+            "signal_metrics_present": "Metrics available", "rank_score": "Composite score",
+        })
+        signal_table["Market cap"] = ranked["market_cap"].map(lambda value: "—" if pd.isna(value) else "$" + format(value / 1e9, ",.0f") + "B").values
+        signal_table["Composite score"] = ranked["rank_score"].map(lambda value: "—" if pd.isna(value) else f"{value:.3f}").values
+        status_order = {"Buy": 0, "Hold": 1, "Sell": 2, "Insufficient data": 3}
+        signal_table["_order"] = signal_table["Status"].map(status_order)
+        signal_table = signal_table.sort_values(["_order", "Buy votes", "Composite score"], ascending=[True, False, False], na_position="last").drop(columns="_order")
+        st.dataframe(signal_table, use_container_width=True, hide_index=True, height=380)
+
+    st.markdown("#### Metric cutoffs")
+    st.markdown(
+        "<div class='section-note'>These are simple fixed screening heuristics for this project, not universal investment standards. "
+        "They can produce different results across industries; use the sector filter and review underlying values before drawing conclusions.</div>",
+        unsafe_allow_html=True,
+    )
+    cutoff_table = pd.DataFrame(SIGNAL_CUTOFFS, columns=["Metric", "Buy", "Sell", "Hold"])
+    st.dataframe(cutoff_table, use_container_width=True, hide_index=True)
+    st.caption("A dash means Yahoo Finance did not provide enough information for that metric. Missing metrics do not cast a vote. Screening labels are not personalized investment advice.")
+
 
 with performance_tab:
     st.subheader("Performance comparison")
