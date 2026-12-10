@@ -1,14 +1,13 @@
 # Compound S&P 500 Screener
 
-A Streamlit dashboard for ranking S&P 500 companies on profitability, cash flow, balance-sheet strength, growth, and valuation.
+A Streamlit dashboard for screening S&P 500 companies by profitability, cash flow, balance-sheet strength, growth, and valuation.
 
 ## Data sources
 
-- SEC EDGAR XBRL Frames API for annual fundamentals and SEC share counts.
-- Yahoo Finance for historical price charts and current closing prices used in estimated market capitalization.
+- Yahoo Finance, accessed with yfinance, for annual income statements, balance sheets, cash flow statements, market capitalization, and historical prices.
 - Wikipedia for the current S&P 500 constituent list and sector classifications.
 
-SEC statements are mapped from standard XBRL tags, so company-specific extensions can leave individual fields blank. Streamlit Cloud must send a declared SEC User-Agent; set SEC_CONTACT_EMAIL in the app's Secrets before loading the data. Financial facts align to annual calendar frames; market capitalization is an estimate using reported shares and the latest available close. F-score is a Piotroski-style score based on available signals. Historical prices may be delayed or unavailable.
+The app calculates its financial metrics from Yahoo Finance statement fields. A metric is left blank when the required inputs are unavailable. The Piotroski F-score uses nine binary signals and is shown only when all nine signals can be calculated. Altman Z is less meaningful for financial companies. Ratios that combine annual statements with market capitalization use Yahoo's current market-cap data. Historical prices may be delayed or unavailable.
 
 ## Run locally
 
