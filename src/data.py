@@ -1,4 +1,5 @@
 from datetime import date
+import os
 import time
 
 import numpy as np
@@ -19,10 +20,7 @@ METRICS = {
     "Altman Z-score": ("z_score", True),
     "Book / market": ("btm", True),
 }
-SEC_HEADERS = {
-    "User-Agent": "Compound S&P 500 Screener (https://github.com/DixonGrimes/compound-sp500-screener)",
-    "Accept-Encoding": "gzip, deflate",
-}
+SEC_HEADERS = {"Accept-Encoding": "gzip, deflate"}
 
 
 def val(frame, names, period):
@@ -136,9 +134,9 @@ def calc(info, inc, bal, cash):
     }
 
 
-def _frame(taxonomy, tag, unit, period):
+def _frame(taxonomy, tag, unit, period, headers):
     url = f"https://data.sec.gov/api/xbrl/frames/{taxonomy}/{tag}/{unit}/{period}.json"
-    response = requests.get(url, headers=SEC_HEADERS, timeout=30)
+    response = requests.get(url, headers=headers, timeout=30)
     if response.status_code == 404:
         return []
     response.raise_for_status()
@@ -160,7 +158,7 @@ def _frame(taxonomy, tag, unit, period):
     return []
 
 
-def _gather(specs, periods):
+def _gather(specs, periods, headers):
     result = {name: {} for name, _, _, _ in specs}
     failures = []
     request_count = 0
@@ -170,7 +168,7 @@ def _gather(specs, periods):
                 time.sleep(0.13)  # Keep automated requests below the SEC's 10-per-second limit.
                 request_count += 1
                 try:
-                    facts = _frame(taxonomy, tag, unit, period)
+                    facts = _frame(taxonomy, tag, unit, period, headers)
                 except Exception as exc:
                     failures.append(f"{taxonomy}/{tag}/{period}: {str(exc)[:140]}")
                     continue
@@ -244,7 +242,18 @@ def _latest_prices(tickers):
     return prices
 
 
-def fetch_universe():
+def fetch_universe(sec_contact_email=None):
+    contact_email = str(sec_contact_email or os.getenv("SEC_CONTACT_EMAIL", "")).strip()
+    if not contact_email:
+        raise RuntimeError(
+            "SEC EDGAR is returning HTTP 403 for this Streamlit Cloud server. "
+            "Add SEC_CONTACT_EMAIL under Manage app → Settings → Secrets; it is sent only to data.sec.gov "
+            "in the declared SEC User-Agent. If 403 continues, the hosting server IP may need SEC support."
+        )
+    headers = {
+        **SEC_HEADERS,
+        "User-Agent": f"Compound S&P 500 Screener contact: {contact_email} (https://github.com/DixonGrimes/compound-sp500-screener)",
+    }
     url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
     try:
         tables = pd.read_html(
@@ -295,9 +304,9 @@ def fetch_universe():
     ]
     share_specs = [("shares", "dei", ["EntityCommonStockSharesOutstanding"], "shares")]
 
-    annual, annual_errors, annual_requests = _gather(annual_specs, annual_periods)
-    balances, balance_errors, balance_requests = _gather(balance_specs, instant_periods)
-    shares, share_errors, share_requests = _gather(share_specs, share_periods)
+    annual, annual_errors, annual_requests = _gather(annual_specs, annual_periods, headers)
+    balances, balance_errors, balance_requests = _gather(balance_specs, instant_periods, headers)
+    shares, share_errors, share_requests = _gather(share_specs, share_periods, headers)
     failures = annual_errors + balance_errors + share_errors
     request_count = annual_requests + balance_requests + share_requests
     if request_count and len(failures) / request_count >= 0.35:
