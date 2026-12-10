@@ -589,9 +589,10 @@ with signals_tab:
         })
         signal_table["Market cap"] = ranked["market_cap"].map(lambda value: "—" if pd.isna(value) else "$" + format(value / 1e9, ",.0f") + "B").values
         signal_table["Composite score"] = ranked["rank_score"].map(lambda value: "—" if pd.isna(value) else f"{value:.3f}").values
+        signal_table["_score_sort"] = ranked["rank_score"].values
         status_order = {"Buy": 0, "Hold": 1, "Sell": 2, "Insufficient data": 3}
         signal_table["_order"] = signal_table["Status"].map(status_order)
-        signal_table = signal_table.sort_values(["_order", "Buy votes", "Composite score"], ascending=[True, False, False], na_position="last").drop(columns="_order")
+        signal_table = signal_table.sort_values(["_order", "Buy votes", "_score_sort"], ascending=[True, False, False], na_position="last").drop(columns=["_order", "_score_sort"])
         st.dataframe(signal_table, use_container_width=True, hide_index=True, height=380)
 
     st.markdown("#### Metric cutoffs")
