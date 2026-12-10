@@ -54,10 +54,8 @@ def cutoff_widget_key(metric_key, field):
 
 
 def reset_signal_cutoffs():
-    for metric_key, rule in DEFAULT_CUTOFFS.items():
-        for field in rule:
-            if field != "direction":
-                st.session_state.pop(cutoff_widget_key(metric_key, field), None)
+    # Defer clearing widget values until the next script run, before cutoffs are read.
+    st.session_state["reset_signal_cutoffs_requested"] = True
 
 
 def show_cutoff_value(metric_key, value):
@@ -410,6 +408,12 @@ ranked["rank_score"] = ranked[rank_columns].mean(axis=1) if rank_columns else np
 if rank_columns:
     ranked.loc[ranked["metrics_present"] < minimum_coverage, "rank_score"] = np.nan
 ranked = ranked.sort_values("rank_score", ascending=False, na_position="last")
+
+if st.session_state.pop("reset_signal_cutoffs_requested", False):
+    for metric_key, rule in DEFAULT_CUTOFFS.items():
+        for field in rule:
+            if field != "direction":
+                st.session_state.pop(cutoff_widget_key(metric_key, field), None)
 
 active_cutoffs = {}
 invalid_cutoffs = []
