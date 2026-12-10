@@ -40,9 +40,9 @@ def one(row):
  except Exception as exc:
   info={}
   issues.append("profile "+str(exc)[:100])
- try:
-  cap=float(info.get("marketCap",np.nan))
+ try:cap=float(info.get("marketCap",np.nan))
  except (TypeError,ValueError):cap=np.nan
+ info["marketCap"]=cap
  if not np.isfinite(cap):
   try:
    fast=t.fast_info
