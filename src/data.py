@@ -41,7 +41,12 @@ def one(row):
   return dict(row,**result,company=info.get("shortName") or row["company"],sector=info.get("sector") or row["sector"])
  except Exception as e:return dict(row,error=str(e)[:120])
 def fetch_universe():
- m=pd.read_html("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies")[0]
+ url="https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+ try:
+  tables=pd.read_html(url,storage_options={"User-Agent":"CompoundScreener/1.0 (https://github.com/DixonGrimes/compound-sp500-screener)"})
+ except Exception as exc:
+  raise RuntimeError("Could not retrieve the S&P 500 constituent list from Wikipedia: "+str(exc)) from exc
+ m=tables[0]
  m=m.rename(columns={"Symbol":"ticker","Security":"company","GICS Sector":"sector"})
  m["ticker"]=m.ticker.str.replace(".","-",regex=False);rows=m[["ticker","company","sector"]].to_dict("records");out=[]
  with ThreadPoolExecutor(max_workers=8) as pool:
