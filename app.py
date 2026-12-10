@@ -28,13 +28,20 @@ if "universe" not in st.session_state:st.stop()
 df=st.session_state.universe.copy()
 for _,(key,_) in METRICS.items():
  if key not in df:df[key]=np.nan
+if "market_cap" not in df:df["market_cap"]=np.nan
+if not pd.to_numeric(df["market_cap"],errors="coerce").notna().any():
+ st.warning("The company list loaded, but Yahoo Finance returned no market-cap values. The market-cap filter is disabled until data is available.")
 def display_value(x):return "—" if pd.isna(x) else format(x,".1%") if abs(x)<2 else format(x,".1f")
 with st.sidebar:
  st.markdown("---")
  sectors=st.multiselect("Sector",sorted(df.sector.dropna().unique()))
- caps=pd.to_numeric(df.market_cap,errors="coerce").dropna()/1e9
- maxcap=max(1,int(caps.max())) if len(caps) else 5000
- caprange=st.slider("Market cap (USD bn)",0,maxcap,(0,maxcap),step=max(1,maxcap//200))
+ caps=pd.to_numeric(df["market_cap"],errors="coerce").dropna()/1e9
+ if len(caps):
+  maxcap=max(1,int(caps.max()))
+  caprange=st.slider("Market cap (USD bn)",0,maxcap,(0,maxcap),step=max(1,maxcap//200))
+ else:
+  caprange=None
+  st.caption("Market cap filter unavailable")
  demean=st.toggle("Demean metrics within sector")
  selected=st.multiselect("Rank using",list(METRICS),default=list(METRICS)[:6])
  st.markdown("Metric range filters")
@@ -47,7 +54,7 @@ with st.sidebar:
     bounds=st.slider("Allowed range",lo,hi,(lo,hi),key="filter_"+key,format="%.2f")
     filters.append((key,*bounds))
 base=df[df.sector.isin(sectors)] if sectors else df.copy()
-base=base[pd.to_numeric(base.market_cap,errors="coerce").div(1e9).between(*caprange)]
+if caprange is not None:base=base[pd.to_numeric(base.market_cap,errors="coerce").div(1e9).between(*caprange)]
 for key,lo,hi in filters:base=base[pd.to_numeric(base[key],errors="coerce").between(lo,hi)]
 ranked=base.copy();rank_cols=[]
 for label in selected:
