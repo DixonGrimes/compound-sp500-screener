@@ -26,7 +26,7 @@ if "universe" not in st.session_state:
   except Exception as e:st.error("Could not load the universe: "+str(e))
 if "universe" not in st.session_state:st.stop()
 df=st.session_state.universe.copy()
-for _,(key,_,_) in METRICS.items():
+for _,(key,_) in METRICS.items():
  if key not in df:df[key]=np.nan
 def display_value(x):return "—" if pd.isna(x) else format(x,".1%") if abs(x)<2 else format(x,".1f")
 with st.sidebar:
@@ -39,7 +39,7 @@ with st.sidebar:
  selected=st.multiselect("Rank using",list(METRICS),default=list(METRICS)[:6])
  st.markdown("Metric range filters")
  filters=[]
- for label,(key,_,_) in METRICS.items():
+ for label,(key,_) in METRICS.items():
   vals=pd.to_numeric(df[key],errors="coerce").dropna()
   if len(vals)>1 and vals.min()<vals.max():
    lo,hi=float(vals.quantile(.01)),float(vals.quantile(.99))
