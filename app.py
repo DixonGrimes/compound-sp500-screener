@@ -1,4 +1,5 @@
 import math
+import os
 
 import numpy as np
 import pandas as pd
@@ -56,9 +57,19 @@ st.markdown(
 )
 
 
+def get_sec_contact_email():
+    try:
+        return str(st.secrets.get("SEC_CONTACT_EMAIL", "") or os.getenv("SEC_CONTACT_EMAIL", "")).strip()
+    except Exception:
+        return os.getenv("SEC_CONTACT_EMAIL", "").strip()
+
+
+sec_contact_email = get_sec_contact_email()
+
+
 @st.cache_data(ttl=28800, show_spinner=False)
-def load_fundamentals(data_source_version="sec-xbrl-v2"):
-    return fetch_universe()
+def load_fundamentals(data_source_version='sec-xbrl-v3', contact_email=''):
+    return fetch_universe(contact_email)
 
 
 @st.cache_data(ttl=1200, show_spinner=False)
@@ -73,14 +84,14 @@ with st.sidebar:
     if st.button("Refresh S&P 500 data", type="primary", use_container_width=True):
         load_fundamentals.clear()
         try:
-            st.session_state.universe = fetch_universe()
+            st.session_state.universe = fetch_universe(sec_contact_email)
         except Exception as exc:
             st.error(str(exc))
 
 if "universe" not in st.session_state:
     with st.spinner("Loading SEC annual fundamentals and current share prices…"):
         try:
-            st.session_state.universe = load_fundamentals()
+            st.session_state.universe = load_fundamentals(contact_email=sec_contact_email)
         except Exception as exc:
             st.error("Could not load the universe: " + str(exc))
 if "universe" not in st.session_state:
