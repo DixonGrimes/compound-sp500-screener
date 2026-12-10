@@ -81,7 +81,10 @@ for label in selected:
  rank_cols.append(col)
 ranked["rank_score"]=ranked[rank_cols].mean(axis=1) if rank_cols else np.nan
 ranked=ranked.sort_values("rank_score",ascending=False,na_position="last")
-st.markdown("<div class='hero'><small>FUNDAMENTAL INVESTING / S&P 500</small><h1>Find quality hiding in plain sight.</h1><p>Screen profitability, cash conversion, balance sheet strength and valuation.</p></div>",unsafe_allow_html=True)
+metric_keys=[item[0] for item in METRICS.values()]
+data_coverage=int(ranked[metric_keys].notna().any(axis=1).sum()) if len(ranked) else 0
+if len(ranked) and data_coverage==0:st.warning("Company names loaded, but Yahoo Finance did not return fundamentals. Open Data diagnostics below for the request errors.")
+st.markdown("<div class='hero'><small>COMPOUND / S&P 500 FUNDAMENTALS</small><h1>Quality, cash flow & value — in one view.</h1><p>Compare the financial strength of the companies shaping the market.</p></div>",unsafe_allow_html=True)
 top=ranked.iloc[0] if len(ranked) else None
 cards=st.columns(4)
 summary=[("Companies in view",str(len(ranked))),("Top-ranked",str(top.ticker) if top is not None else "—"),("Median F-score",display_value(ranked.f_score.median()) if len(ranked) else "—"),("Median cash generation",display_value(ranked.cashgen.median()) if len(ranked) else "—")]
@@ -89,8 +92,21 @@ for col,(label,val) in zip(cards,summary):col.markdown("<div class='card'><b>"+l
 st.markdown("<div class='head'>The screen</div>",unsafe_allow_html=True)
 cols=["ticker","company","sector","market_cap","rank_score"]+[v[0] for v in METRICS.values()]
 table=ranked[cols].copy().rename(columns={"ticker":"Ticker","company":"Company","sector":"Sector","market_cap":"Market cap","rank_score":"Rank score"}|{v[0]:k for k,v in METRICS.items()})
+for label,(key,_) in METRICS.items():
+ if key in {"op_profit","accruals","roa","cashgen","gross_margin","lev","asset_growth","snoa","btm"}:
+  table[label]=ranked[key].map(lambda x:"—" if pd.isna(x) else format(x,".1%")).values
+ elif key=="f_score":
+  table[label]=ranked[key].map(lambda x:"—" if pd.isna(x) else format(x,".0f")).values
+ else:
+  table[label]=ranked[key].map(lambda x:"—" if pd.isna(x) else format(x,".1f")).values
 table["Market cap"]=ranked.market_cap.map(lambda x:"$"+format(x/1e9,",.0f")+"B" if pd.notna(x) else "—").values
+table["Rank score"]=ranked.rank_score.map(lambda x:"—" if pd.isna(x) else format(x,".2f")).values
 st.dataframe(table,use_container_width=True,hide_index=True,height=420)
+with st.expander("Data diagnostics"):
+ if "data_error" in ranked and ranked.data_error.notna().any():
+  st.caption("Sample Yahoo Finance errors. Profile lookup failures no longer stop statement requests.")
+  st.dataframe(ranked.loc[ranked.data_error.notna(),["ticker","data_error"]].head(12),use_container_width=True,hide_index=True)
+ else:st.caption("No request errors were recorded for the visible companies.")
 st.markdown("<div class='head'>Performance comparison</div>",unsafe_allow_html=True)
 a,b,c=st.columns([1.4,1,1]);default=str(top.ticker) if top is not None else str(df.ticker.iloc[0])
 with a:stocks=st.multiselect("Companies",df.ticker.tolist(),[default],max_selections=8)
