@@ -36,7 +36,7 @@ with st.sidebar:
   try:st.session_state.universe=fetch_universe()
   except Exception as e:st.error(str(e))
 if "universe" not in st.session_state:
- with st.spinner("Loading annual fundamentals from Yahoo Finance..."):
+ with st.spinner("Loading SEC annual fundamentals and Yahoo price data..."):
   try:st.session_state.universe=load_fundamentals()
   except Exception as e:st.error("Could not load the universe: "+str(e))
 if "universe" not in st.session_state:st.stop()
@@ -84,8 +84,8 @@ ranked=ranked.sort_values("rank_score",ascending=False,na_position="last")
 metric_keys=[item[0] for item in METRICS.values()]
 data_coverage=int(ranked[metric_keys].notna().any(axis=1).sum()) if len(ranked) else 0
 if len(ranked) and data_coverage==0:st.warning("The company list loaded, but SEC XBRL returned no usable fundamentals. Open Data diagnostics below.")
-st.markdown("<div class='hero'><small>COMPOUND / S&P 500 FUNDAMENTALS</small><h1>Quality, cash flow & value — in one view.</h1><p>Compare the financial strength of the companies shaping the market.</p></div>",unsafe_allow_html=True)
-top=ranked.iloc[0] if len(ranked) else None
+st.markdown("<div class='hero'><small>SEC EDGAR FUNDAMENTALS · S&P 500</small><h1>Quality, cash flow & value — in one view.</h1><p>Compare the financial strength of the companies shaping the market.</p></div>",unsafe_allow_html=True)
+top=ranked.iloc[0] if len(ranked) and data_coverage>0 else None
 cards=st.columns(4)
 summary=[("Companies in view",str(len(ranked))),("Top-ranked",str(top.ticker) if top is not None else "—"),("Median F-score",display_value(ranked.f_score.median()) if len(ranked) else "—"),("Median cash generation",display_value(ranked.cashgen.median()) if len(ranked) else "—")]
 for col,(label,val) in zip(cards,summary):col.markdown("<div class='card'><b>"+label+"</b><h2>"+val+"</h2></div>",unsafe_allow_html=True)
