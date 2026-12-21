@@ -273,17 +273,34 @@ def _snapshot_members():
     return _normalize_members(pd.read_csv(snapshot, keep_default_na=False))
 
 
-def fetch_universe(on_update=None):
+def fetch_universe(on_update=None, existing=None):
     members, source = _load_members()
     if on_update:
         on_update("members", (members, source))
         on_update("statements", len(members))
-    results = {member["ticker"]: dict(member) for member in members}
-    pending = list(members)
+    existing = existing or {}
+    results = {
+        member["ticker"]: {**existing.get(member["ticker"], {}), **member}
+        for member in members
+    }
+    pending = []
+    for member in members:
+        ticker = member["ticker"]
+        prior = existing.get(ticker, {})
+        ready = (
+            np.isfinite(prior.get("market_cap", np.nan))
+            and any(pd.notna(prior.get(key, np.nan)) for key, _ in METRICS.values())
+            and not prior.get("data_error")
+        )
+        if ready:
+            if on_update:
+                on_update("complete", ticker)
+        else:
+            pending.append(member)
     pacer = YahooPacer()
     cache = {}
-    delays = (60, 180)
-    for attempt in range(3):
+    delays = (60, 180, 300)
+    for attempt in range(len(delays) + 1):
         if not pending:
             break
         retry_members = []
@@ -351,7 +368,7 @@ class UniverseLoader:
         }
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, missing_only=False):
         with self._lock:
             if self._status["running"]:
                 return
@@ -360,7 +377,7 @@ class UniverseLoader:
                 running=True, phase="Starting", completed=0, error=None,
                 revision=self._status["revision"] + 1,
             )
-        Thread(target=self._run, daemon=True).start()
+        Thread(target=self._run, args=(missing_only,), daemon=True).start()
 
     def _update(self, event, value):
         with self._lock:
@@ -388,9 +405,11 @@ class UniverseLoader:
                 self._status.update(phase="Statements")
             self._status["revision"] += 1
 
-    def _run(self):
+    def _run(self, missing_only=False):
         try:
-            fetch_universe(self._update)
+            with self._lock:
+                existing = {key: dict(row) for key, row in self._rows.items()} if missing_only else None
+            fetch_universe(self._update, existing)
         except Exception as exc:
             with self._lock:
                 self._status["error"] = str(exc)[:200]

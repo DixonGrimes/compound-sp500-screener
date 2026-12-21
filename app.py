@@ -298,7 +298,7 @@ st.markdown(
 
 
 @st.cache_resource(ttl=28800, show_spinner=False)
-def get_universe_loader(version="background-v2"):
+def get_universe_loader(version="background-v3"):
     return UniverseLoader()
 
 
@@ -345,6 +345,10 @@ with st.sidebar:
     if st.button("Refresh S&P 500 data", type="primary", use_container_width=True, disabled=loading["running"]):
         loader.refresh()
         st.rerun()
+    if not loading["running"]:
+        if st.button("Retry missing data", use_container_width=True):
+            loader.refresh(missing_only=True)
+            st.rerun()
     loading_status()
 
 for _, (key, _) in METRICS.items():
@@ -504,7 +508,7 @@ st.markdown(
 usable_companies = int(df[[key for key, _ in METRICS.values()]].notna().any(axis=1).sum())
 if not loading["running"] and usable_companies < len(df):
     st.warning(f"Yahoo Finance returned usable fundamentals for {usable_companies:,} of {len(df):,} constituents. "
-               "Refresh to retry missing data. Previously loaded values are retained when possible.")
+               "Use Retry missing data to continue. Previously loaded values are retained when possible.")
 
 cap_count = int(df["market_cap"].notna().sum())
 source = df.attrs.get("constituent_source", "")

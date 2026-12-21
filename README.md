@@ -20,6 +20,6 @@ streamlit run app.py
 
 ## Deploy on Streamlit Community Cloud
 
-Connect this GitHub repository and select `app.py` as the entry point. The app loads fundamentals in the background and updates the screen as companies become available. Yahoo requests are paced, with pauses and retries when data is repeatedly unavailable. Refresh retries missing data and retains previously loaded values when possible. The shared data cache lasts up to eight hours. Price comparisons are cached for twenty minutes.
+Connect this GitHub repository and select `app.py` as the entry point. The app loads fundamentals in the background and updates the screen as companies become available. Yahoo requests are paced, with pauses and retries when data is repeatedly unavailable. Retry missing data resumes with companies that still lack usable inputs, retaining previously loaded values when possible. Refresh S&P 500 data requests a full refresh. The shared data cache lasts up to eight hours. Price comparisons are cached for twenty minutes.
 
 Research tool only; it is not investment advice.
