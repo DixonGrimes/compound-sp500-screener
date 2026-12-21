@@ -6,7 +6,9 @@ A Streamlit dashboard for screening S&P 500 companies by profitability, cash flo
 
 The dashboard reads `data/fundamentals_snapshot.csv` immediately. Opening the app does not download hundreds of annual statements. The snapshot contains calculated screening metrics, estimated market caps, and the last successful update time for each company. Missing values remain blank.
 
-The **Refresh Yahoo fundamentals** GitHub Actions workflow runs daily at 04:23 UTC and can also be started from the repository's Actions tab. It refreshes companies older than seven days and prioritizes missing or incomplete rows. Yahoo requests are paced. If Yahoo becomes unavailable, the workflow keeps the previous usable data and retries on a later run. A successful workflow may contain partial coverage. Check the workflow log and the dashboard's coverage count.
+The **Refresh Yahoo fundamentals** GitHub Actions workflow runs daily at 04:23 UTC and can also be started from the repository's Actions tab. It refreshes companies older than seven days and prioritizes missing or incomplete rows. Yahoo requests are paced. If Yahoo becomes unavailable, the workflow keeps the previous usable data. The workflow uploads a snapshot artifact and exports the calculated rows in its job log.
+
+The device's **Sync screener snapshot** scheduled Codex automation runs daily at 5 a.m. local time. It validates the latest successful workflow output and updates the snapshot through the connected GitHub integration. This sync requires the device and Codex automation to be available. If it is missed, the next sync can pick up the latest successful run. Check the dashboard's coverage count and the workflow log for partial results.
 
 The app reads the saved snapshot from the repository. **Reload saved data** clears the app's short local cache. Price comparison charts fetch Yahoo price history on demand when you select **Load price comparison**. Price results are cached for twenty minutes.
 
@@ -29,6 +31,6 @@ To refresh the local snapshot manually, run `python scripts/refresh_fundamentals
 
 ## Deploy on Streamlit Community Cloud
 
-Select this repository, the `main` branch, and `app.py` as the entry point. GitHub Actions updates the saved snapshot in the repository. Streamlit redeploys when the repository changes.
+Select this repository, the `main` branch, and `app.py` as the entry point. The scheduled Codex sync updates the saved snapshot in the repository after the GitHub workflow finishes. Streamlit redeploys when the repository changes.
 
 Research tool only. This is not investment advice.
