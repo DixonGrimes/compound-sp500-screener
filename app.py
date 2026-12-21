@@ -512,7 +512,7 @@ if cap_count:
     st.caption(f"Market cap available for {cap_count:,} of {len(df):,} constituents. "
                "Estimates use the latest Yahoo closing price and annual share count when available.")
 elif not loading["running"]:
-    st.warning("Yahoo Finance did not return market caps or usable share counts. Market-cap filtering, 
+    st.warning("Yahoo Finance did not return market caps or usable share counts. Market-cap filtering, "
                "book-to-market and Altman Z-score may be unavailable. Try refreshing later.")
 
 kpis = st.columns(4)
