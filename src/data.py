@@ -2,6 +2,10 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from io import StringIO
+from pathlib import Path
+
+import requests
 
 METRICS = {
     "Operating profitability": ("op_profit", True),
@@ -26,8 +30,10 @@ def val(frame, names, period):
         label = rows.get(name.lower())
         if label is not None:
             try:
-                return float(frame.loc[label, period])
-            except (TypeError, ValueError):
+                value = float(frame.loc[label, period])
+                if np.isfinite(value):
+                    return value
+            except (TypeError, ValueError, OverflowError):
                 pass
     return np.nan
 
@@ -158,34 +164,79 @@ def _safe_statement(ticker, attribute, errors):
         return None
 
 
-def _one(member):
+def _latest_closes(symbols):
+    """Fetch unadjusted Yahoo closing prices in small batches for market-cap fallback."""
+    closes = {}
+    for offset in range(0, len(symbols), 50):
+        batch = symbols[offset:offset + 50]
+        try:
+            raw = yf.download(
+                batch, period="5d", interval="1d", auto_adjust=False,
+                group_by="ticker", threads=3, progress=False, timeout=12,
+            )
+        except Exception:
+            continue
+        if raw is None or raw.empty:
+            continue
+        for symbol in batch:
+            try:
+                if isinstance(raw.columns, pd.MultiIndex):
+                    if symbol in raw.columns.get_level_values(0):
+                        close = raw.xs(symbol, axis=1, level=0)["Close"]
+                    else:
+                        close = raw.xs(symbol, axis=1, level=1)["Close"]
+                else:
+                    close = raw["Close"]
+                if isinstance(close, pd.DataFrame):
+                    close = close.iloc[:, 0]
+                close = pd.to_numeric(close, errors="coerce").dropna()
+                if len(close) and np.isfinite(close.iloc[-1]) and close.iloc[-1] > 0:
+                    closes[symbol] = float(close.iloc[-1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+    return closes
+
+
+def _one(member, latest_close=np.nan):
     ticker = yf.Ticker(member["ticker"])
     errors = []
-    try:
-        info = ticker.get_info() or {}
-    except Exception as exc:
-        info = {}
-        errors.append(f"profile: {str(exc)[:120]}")
-    try:
-        market_cap = float(info.get("marketCap", np.nan))
-    except (TypeError, ValueError):
-        market_cap = np.nan
-    if not np.isfinite(market_cap):
-        try:
-            market_cap = float(ticker.fast_info.get("market_cap", np.nan))
-        except Exception as exc:
-            errors.append(f"market cap: {str(exc)[:120]}")
-    info["marketCap"] = market_cap
-
     income = _safe_statement(ticker, "income_stmt", errors)
     balance = _safe_statement(ticker, "balance_sheet", errors)
     cash = _safe_statement(ticker, "cashflow", errors)
+
+    market_cap = np.nan
+    cap_source = None
+    if balance is not None and not balance.empty and np.isfinite(latest_close):
+        current = max(balance.columns)
+        shares = val(balance, ["Ordinary Shares Number", "Share Issued"], current)
+        if np.isfinite(shares) and shares > 0:
+            market_cap = shares * latest_close
+            cap_source = "Yahoo close × latest annual share count"
+
+    info = {}
+    if not np.isfinite(market_cap):
+        try:
+            info = ticker.get_info() or {}
+            market_cap = float(info.get("marketCap", np.nan))
+            if np.isfinite(market_cap) and market_cap > 0:
+                cap_source = "Yahoo profile"
+        except Exception as exc:
+            errors.append(f"profile: {str(exc)[:120]}")
+        if not np.isfinite(market_cap) or market_cap <= 0:
+            try:
+                market_cap = float(ticker.fast_info.get("market_cap", np.nan))
+                if np.isfinite(market_cap) and market_cap > 0:
+                    cap_source = "Yahoo fast info"
+            except Exception as exc:
+                errors.append(f"market cap: {str(exc)[:120]}")
+    if not np.isfinite(market_cap) or market_cap <= 0:
+        market_cap = np.nan
+    info["marketCap"] = market_cap
     result = calc(info, income, balance, cash)
-    row = {**member, **result}
-    row["company"] = info.get("shortName") or member["company"]
-    row["sector"] = info.get("sector") or member["sector"]
+    row = {**member, **result, "market_cap": market_cap, "market_cap_source": cap_source}
+    # Keep GICS sectors consistent across the universe.
     if not any(pd.notna(row.get(key, np.nan)) for key, _ in METRICS.values()):
-        row["data_error"] = "Yahoo Finance returned no annual statements."
+        row["data_error"] = "Yahoo Finance returned no usable annual statements."
         if errors:
             row["data_error"] += " " + " | ".join(errors[:2])
     elif errors:
@@ -193,28 +244,47 @@ def _one(member):
     return row
 
 
-def fetch_universe():
-    url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+def _load_members():
+    url = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
     try:
-        tables = pd.read_html(
-            url,
-            storage_options={"User-Agent": "CompoundScreener/1.0 (https://github.com/DixonGrimes/compound-sp500-screener)"},
-        )
-    except Exception as exc:
-        raise RuntimeError("Could not load the S&P 500 list: " + str(exc)) from exc
+        response = requests.get(url, timeout=12)
+        response.raise_for_status()
+        table = pd.read_csv(StringIO(response.text), keep_default_na=False)
+        source = "Live constituent list"
+        required = ["Symbol", "Security", "GICS Sector"]
+        if not set(required).issubset(table.columns) or len(table) < 400:
+            raise ValueError("Unexpected constituent list")
+    except Exception:
+        snapshot = Path(__file__).resolve().parent.parent / "data" / "sp500_constituents.csv"
+        table = pd.read_csv(snapshot, keep_default_na=False)
+        source = "Bundled constituent snapshot"
+    table = table.rename(columns={"Symbol": "ticker", "Security": "company", "GICS Sector": "sector"})
+    table = table[["ticker", "company", "sector"]].copy()
+    table["ticker"] = table["ticker"].astype(str).str.strip().str.replace(".", "-", regex=False)
+    table = table[table["ticker"].ne("")].drop_duplicates("ticker")
+    if table.empty:
+        raise RuntimeError("The S&P 500 constituent list is empty.")
+    return table.to_dict("records"), source
 
-    table = tables[0].rename(columns={"Symbol": "ticker", "Security": "company", "GICS Sector": "sector"})
-    table["ticker"] = table["ticker"].astype(str).str.replace(".", "-", regex=False)
-    members = table[["ticker", "company", "sector"]].to_dict("records")
+
+def fetch_universe():
+    members, source = _load_members()
+    closes = _latest_closes([member["ticker"] for member in members])
     rows = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(_one, member) for member in members]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {
+            pool.submit(_one, member, closes.get(member["ticker"], np.nan)): member
+            for member in members
+        }
         for future in as_completed(futures):
+            member = futures[future]
             try:
                 rows.append(future.result())
             except Exception as exc:
-                rows.append({"ticker": "Unknown", "company": "Yahoo Finance request failed", "sector": "Unknown", "data_error": str(exc)[:160]})
-    return pd.DataFrame(rows).sort_values("ticker").reset_index(drop=True)
+                rows.append({**member, "data_error": str(exc)[:160]})
+    frame = pd.DataFrame(rows).sort_values("ticker").reset_index(drop=True)
+    frame.attrs["constituent_source"] = source
+    return frame
 
 
 def get_prices(tickers, period):

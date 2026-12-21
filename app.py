@@ -298,19 +298,27 @@ st.markdown(
 
 
 @st.cache_data(ttl=28800, show_spinner=False)
-def load_fundamentals(data_source_version="yahoo-v3"):
-    return fetch_universe()
+def load_fundamentals(data_source_version="yahoo-v4"):
+    frame = fetch_universe()
+    keys = [key for key, _ in METRICS.values() if key in frame]
+    if not keys or not frame[keys].notna().any().any():
+        raise RuntimeError("Yahoo Finance returned no usable annual statements. Please try refreshing the data.")
+    return frame
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def load_prices(tickers, period):
-    return get_prices(list(tickers), period)
+    prices = get_prices(list(tickers), period)
+    if prices.empty:
+        raise RuntimeError("Yahoo Finance returned no price history.")
+    return prices
 
 
-if st.session_state.get("universe_version") != "yahoo-v3":
+if st.session_state.get("universe_version") != "yahoo-v4":
     st.session_state.pop("universe", None)
-    st.session_state["universe_version"] = "yahoo-v3"
+    st.session_state["universe_version"] = "yahoo-v4"
 
 
+refresh_failed = False
 with st.sidebar:
     st.title("Compound")
     st.caption("Yahoo Finance fundamentals and prices")
@@ -318,11 +326,12 @@ with st.sidebar:
     if st.button("Refresh S&P 500 data", type="primary", use_container_width=True):
         load_fundamentals.clear()
         try:
-            st.session_state.universe = fetch_universe()
+            st.session_state.universe = load_fundamentals()
         except Exception as exc:
+            refresh_failed = True
             st.error(str(exc))
 
-if "universe" not in st.session_state:
+if "universe" not in st.session_state and not refresh_failed:
     with st.spinner("Loading Yahoo Finance annual statements…"):
         try:
             st.session_state.universe = load_fundamentals()
@@ -335,8 +344,10 @@ df = st.session_state.universe.copy()
 for _, (key, _) in METRICS.items():
     if key not in df:
         df[key] = np.nan
+    df[key] = pd.to_numeric(df[key], errors="coerce").replace([np.inf, -np.inf], np.nan)
 if "market_cap" not in df:
     df["market_cap"] = np.nan
+df["market_cap"] = pd.to_numeric(df["market_cap"], errors="coerce").replace([np.inf, -np.inf], np.nan)
 
 with st.sidebar:
     st.markdown("---")
@@ -345,7 +356,9 @@ with st.sidebar:
     cap_values = pd.to_numeric(df["market_cap"], errors="coerce").dropna() / 1e9
     if len(cap_values):
         cap_max = max(1, int(math.ceil(cap_values.max())))
-        cap_range = st.slider("Market cap (USD billions)", 0, cap_max, (0, cap_max), step=max(1, cap_max // 250))
+        cap_step = max(1, cap_max // 250)
+        cap_max = math.ceil(cap_max / cap_step) * cap_step
+        cap_range = st.slider("Market cap (USD billions)", 0, cap_max, (0, cap_max), step=cap_step)
     else:
         cap_range = None
         st.caption("Market cap filter unavailable until share counts and prices load.")
@@ -368,27 +381,28 @@ with st.sidebar:
     st.markdown("### Metric range filters")
     metric_filters = []
     for label, (key, _) in METRICS.items():
-        values = pd.to_numeric(df[key], errors="coerce").dropna()
-        if not len(values):
-            with st.expander(label):
-                st.caption("No reported values in the current data set.")
-            continue
-        low, high = float(values.min()), float(values.max())
-        step = 1.0 if key == "f_score" else max((high - low) / 200, 0.001)
+        values = df[key].dropna()
         with st.expander(label):
-            low_col, high_col = st.columns(2)
-            minimum = low_col.number_input("Minimum", value=low, step=step, format="%.3f", key="low_" + key)
-            maximum = high_col.number_input("Maximum", value=high, step=step, format="%.3f", key="high_" + key)
-            if minimum > maximum:
-                st.caption("Minimum is above maximum; this range will be skipped.")
-            else:
-                metric_filters.append((key, minimum, maximum))
+            if not len(values):
+                st.caption("No reported values in the current data set.")
+                continue
+            enabled = st.checkbox("Apply range filter", key="filter_enabled_" + key)
+            if enabled:
+                low, high = float(values.min()), float(values.max())
+                step = 1.0 if key == "f_score" else max((high - low) / 200, 0.001)
+                low_col, high_col = st.columns(2)
+                minimum = low_col.number_input("Minimum", value=low, step=step, format="%.3f", key="low_" + key)
+                maximum = high_col.number_input("Maximum", value=high, step=step, format="%.3f", key="high_" + key)
+                if minimum > maximum:
+                    st.caption("Minimum is above maximum; this range will be skipped.")
+                else:
+                    metric_filters.append((key, minimum, maximum))
 
 filtered = df.copy()
 if sectors:
     filtered = filtered[filtered["sector"].isin(sectors)]
-if cap_range is not None:
-    filtered = filtered[pd.to_numeric(filtered["market_cap"], errors="coerce").div(1e9).between(*cap_range)]
+if cap_range is not None and (cap_range[0] > 0 or cap_range[1] < cap_max):
+    filtered = filtered[filtered["market_cap"].div(1e9).between(*cap_range)]
 for key, minimum, maximum in metric_filters:
     filtered = filtered[pd.to_numeric(filtered[key], errors="coerce").between(minimum, maximum)]
 
@@ -399,7 +413,8 @@ for label in selected_metrics:
     rank_column = key + "_rank"
     if demean:
         ranked[rank_column] = ranked.groupby("sector")[key].transform(
-            lambda series: (series - series.mean()) / series.std(ddof=0) if series.std(ddof=0) else 0
+            lambda series: (series - series.mean()) / series.std(ddof=0)
+            if series.std(ddof=0) > 0 else series * 0
         )
         if not higher_is_better:
             ranked[rank_column] *= -1
@@ -455,7 +470,9 @@ def overall_signal(row):
     return "Hold"
 
 
-ranked["signal_status"] = ranked.apply(overall_signal, axis=1)
+ranked["signal_status"] = (
+    ranked.apply(overall_signal, axis=1) if len(ranked) else pd.Series(index=ranked.index, dtype="object")
+)
 metric_keys = [value[0] for value in METRICS.values()]
 rankable = ranked[ranked["rank_score"].notna()]
 data_coverage = int(ranked[metric_keys].notna().any(axis=1).sum()) if len(ranked) else 0
@@ -477,6 +494,17 @@ st.markdown(
     + " companies in the current screen have at least one usable fundamental metric.</div>",
     unsafe_allow_html=True,
 )
+
+cap_count = int(df["market_cap"].notna().sum())
+source = df.attrs.get("constituent_source", "")
+if source == "Bundled constituent snapshot":
+    st.caption("Using the bundled S&P 500 constituent snapshot because the live list was unavailable.")
+if cap_count:
+    st.caption(f"Market cap available for {cap_count:,} of {len(df):,} constituents. "
+               "Estimates use the latest Yahoo closing price and annual share count when available.")
+else:
+    st.warning("Yahoo Finance did not return market caps or usable share counts. Market-cap filtering, "
+               "book-to-market and Altman Z-score may be unavailable. Try refreshing later.")
 
 kpis = st.columns(4)
 kpis[0].metric("Companies in screen", f"{len(ranked):,}")
@@ -734,7 +762,10 @@ with performance_tab:
         tickers = choices + (["^GSPC"] if include_index else [])
         if tickers:
             with st.spinner("Loading price history…"):
-                prices = load_prices(tuple(tickers), period)
+                try:
+                    prices = load_prices(tuple(tickers), period)
+                except Exception:
+                    prices = pd.DataFrame()
             if len(prices.columns):
                 figure = go.Figure()
                 for ticker in prices.columns:
@@ -757,8 +788,13 @@ with performance_tab:
                     legend_title_text="",
                 )
                 st.plotly_chart(figure, use_container_width=True)
+                missing = [ticker for ticker in tickers if ticker not in prices.columns]
+                if missing:
+                    st.caption("Price history unavailable for " + ", ".join(missing) + ".")
             else:
-                st.warning("Yahoo Finance returned no prices for this selection and period.")
+                st.warning("Yahoo Finance returned no prices for this selection and period. Try again or choose another period.")
+                if st.button("Retry price history"):
+                    st.rerun()
         else:
             st.info("Choose at least one company to show the comparison.")
     else:
