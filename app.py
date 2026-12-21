@@ -7,7 +7,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.data import METRICS, UniverseLoader, get_prices
+from src.data import METRICS, load_saved_universe, get_prices
 
 # Buy / Hold / Sell cutoffs are screening heuristics; users can adjust them in the Signals tab.
 PERCENT_METRICS = {"op_profit", "accruals", "roa", "cashgen", "gross_margin", "lev", "asset_growth", "snoa", "btm"}
@@ -297,9 +297,9 @@ st.markdown(
 )
 
 
-@st.cache_resource(ttl=28800, show_spinner=False)
-def get_universe_loader(version="background-v3"):
-    return UniverseLoader()
+@st.cache_data(ttl=300, show_spinner=False)
+def load_screen():
+    return load_saved_universe()
 
 
 @st.cache_data(ttl=1200, show_spinner=False)
@@ -310,46 +310,19 @@ def load_prices(tickers, period):
     return prices
 
 
-loader = get_universe_loader()
-df, loading = loader.snapshot()
-
-
-@st.fragment(run_every=15 if loading["running"] else None)
-def loading_status():
-    current = loader.status()
-    if current["revision"] != loading["revision"]:
-        st.rerun()
-    if current["running"]:
-        total = max(1, current["total"])
-        fraction = min(1.0, current["completed"] / total)
-        if current["phase"] == "Waiting":
-            progress = fraction
-            label = f"Yahoo data is unavailable. Retrying in about {current.get('wait_seconds', 60)} seconds."
-        elif current["phase"] == "Statements":
-            progress = fraction
-            label = f"Loading annual statements · {current['completed']:,} / {total:,}"
-        else:
-            progress = 0.0
-            label = "Preparing the S&P 500 list…"
-        st.progress(progress, text=label)
-    elif current["error"]:
-        st.warning("Data loading stopped. Try refreshing. " + current["error"])
-    else:
-        st.caption("Data loading finished.")
-
-
 with st.sidebar:
     st.title("Compound")
-    st.caption("Yahoo Finance fundamentals and prices")
+    st.caption("Saved Yahoo Finance fundamentals")
     st.markdown("### Build your screen")
-    if st.button("Refresh S&P 500 data", type="primary", use_container_width=True, disabled=loading["running"]):
-        loader.refresh()
+    if st.button("Reload saved data", type="primary", use_container_width=True):
+        load_screen.clear()
         st.rerun()
-    if not loading["running"]:
-        if st.button("Retry missing data", use_container_width=True):
-            loader.refresh(missing_only=True)
-            st.rerun()
-    loading_status()
+
+try:
+    df = load_screen().copy()
+except Exception as exc:
+    st.error("Could not read the saved fundamentals snapshot. " + str(exc))
+    st.stop()
 
 for _, (key, _) in METRICS.items():
     if key not in df:
@@ -506,20 +479,20 @@ st.markdown(
 )
 
 usable_companies = int(df[[key for key, _ in METRICS.values()]].notna().any(axis=1).sum())
-if not loading["running"] and usable_companies < len(df):
-    st.warning(f"Yahoo Finance returned usable fundamentals for {usable_companies:,} of {len(df):,} constituents. "
-               "Use Retry missing data to continue. Previously loaded values are retained when possible.")
-
 cap_count = int(df["market_cap"].notna().sum())
-source = df.attrs.get("constituent_source", "")
-if source == "Bundled constituent snapshot":
-    st.caption("Using the bundled S&P 500 constituent snapshot because the live list was unavailable.")
+if "updated_at" in df:
+    updated = pd.to_datetime(df["updated_at"], utc=True, errors="coerce", format="mixed").dropna()
+    if len(updated):
+        st.caption("Saved fundamentals · Latest successful update " + updated.max().strftime("%b %d, %Y %H:%M UTC")
+                   + f" · {usable_companies:,} of {len(df):,} companies have usable metrics.")
+if usable_companies < len(df):
+    st.info(f"The saved snapshot contains usable fundamentals for {usable_companies:,} of {len(df):,} constituents. "
+            "The scheduled GitHub refresh retries missing or stale data.")
 if cap_count:
     st.caption(f"Market cap available for {cap_count:,} of {len(df):,} constituents. "
-               "Estimates use the latest Yahoo closing price and annual share count when available.")
-elif not loading["running"]:
-    st.warning("Yahoo Finance did not return market caps or usable share counts. Market-cap filtering, "
-               "book-to-market and Altman Z-score may be unavailable. Try refreshing later.")
+               "Estimates use the Yahoo closing price and latest annual share count when available.")
+else:
+    st.warning("The saved snapshot has no market-cap values. Check the next scheduled refresh.")
 
 kpis = st.columns(4)
 kpis[0].metric("Companies in screen", f"{len(ranked):,}")
@@ -760,13 +733,11 @@ with performance_tab:
     st.subheader("Performance comparison")
     st.markdown("<div class='section-note'>Compare any S&P 500 companies with each other and the S&P 500 index. Returns are rebased to 100 at the start of the selected period.</div>", unsafe_allow_html=True)
     automatic = str(top["ticker"]) if top is not None else (str(df["ticker"].iloc[0]) if len(df) else None)
-    if loading["running"]:
-        st.caption("The automatic selection updates to the highest rated company when loading finishes.")
     if automatic:
         options = sorted(df["ticker"].dropna().unique().tolist())
         if "comparison_tickers" not in st.session_state:
             st.session_state["comparison_tickers"] = [automatic]
-        elif not loading["running"] and not st.session_state.get("comparison_customized", False):
+        elif not st.session_state.get("comparison_customized", False):
             st.session_state["comparison_tickers"] = [automatic]
         else:
             st.session_state["comparison_tickers"] = [
@@ -791,10 +762,10 @@ with performance_tab:
         with controls[2]:
             include_index = st.toggle("Include S&P 500", value=True)
         tickers = choices + (["^GSPC"] if include_index else [])
-        if tickers and loading["running"] and not st.session_state.get("request_prices_while_loading", False):
-            st.caption("Price comparisons load automatically after fundamentals finish. You can load them now if needed.")
-            if st.button("Load price comparison now"):
-                st.session_state["request_prices_while_loading"] = True
+        if tickers and not st.session_state.get("show_price_comparison", False):
+            st.caption("Price history is fetched from Yahoo when you open the comparison.")
+            if st.button("Load price comparison"):
+                st.session_state["show_price_comparison"] = True
                 st.rerun()
         elif tickers:
             with st.spinner("Loading price history…"):

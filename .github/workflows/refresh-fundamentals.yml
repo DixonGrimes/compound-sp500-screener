@@ -1,0 +1,40 @@
+name: Refresh Yahoo fundamentals
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/refresh_fundamentals.py"
+      - "src/data.py"
+      - ".github/workflows/refresh-fundamentals.yml"
+
+concurrency:
+  group: refresh-yahoo-fundamentals
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Refresh saved metrics
+        run: python scripts/refresh_fundamentals.py --max-age-days 7 --max-minutes 95
+      - name: Save updated snapshot
+        run: |
+          git add data/fundamentals_snapshot.csv
+          if git diff --cached --quiet; then
+            echo "No snapshot changes."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Refresh saved Yahoo screening metrics"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

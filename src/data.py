@@ -4,7 +4,6 @@ import yfinance as yf
 import time
 from io import StringIO
 from pathlib import Path
-from threading import Lock, Thread
 
 import requests
 
@@ -273,161 +272,27 @@ def _snapshot_members():
     return _normalize_members(pd.read_csv(snapshot, keep_default_na=False))
 
 
-def fetch_universe(on_update=None, existing=None):
-    members, source = _load_members()
-    if on_update:
-        on_update("members", (members, source))
-        on_update("statements", len(members))
-    existing = existing or {}
-    results = {
-        member["ticker"]: {**existing.get(member["ticker"], {}), **member}
-        for member in members
-    }
-    pending = []
-    for member in members:
-        ticker = member["ticker"]
-        prior = existing.get(ticker, {})
-        ready = (
-            np.isfinite(prior.get("market_cap", np.nan))
-            and any(pd.notna(prior.get(key, np.nan)) for key, _ in METRICS.values())
-            and not prior.get("data_error")
-        )
-        if ready:
-            if on_update:
-                on_update("complete", ticker)
-        else:
-            pending.append(member)
-    pacer = YahooPacer()
-    cache = {}
-    delays = (60, 180, 300)
-    for attempt in range(len(delays) + 1):
-        if not pending:
-            break
-        retry_members = []
-        consecutive_failures = 0
-        for index, member in enumerate(pending):
-            ticker = member["ticker"]
-            try:
-                row, retry = _one(member, pacer, cache)
-            except YahooDataUnavailable as exc:
-                row = None
-                retry = True
-                results[ticker]["data_error"] = str(exc)
-            except Exception as exc:
-                row = None
-                retry = True
-                results[ticker]["data_error"] = str(exc)[:160]
-            if row is not None:
-                results[ticker] = row
-                if on_update:
-                    on_update("row", row)
-            if retry:
-                retry_members.append(member)
-                consecutive_failures += 1
-            else:
-                consecutive_failures = 0
-                if on_update:
-                    on_update("complete", ticker)
-            # Stop sending requests when Yahoo repeatedly returns empty data.
-            if consecutive_failures >= 3 and index + 1 < len(pending):
-                retry_members.extend(pending[index + 1:])
-                break
-        pending = retry_members
-        if pending and attempt < len(delays):
-            if on_update:
-                on_update("pause", delays[attempt])
-            time.sleep(delays[attempt])
-            if on_update:
-                on_update("resume", len(members))
-    for member in pending:
-        ticker = member["ticker"]
-        row = results[ticker]
-        if not any(pd.notna(row.get(key, np.nan)) for key, _ in METRICS.values()):
-            row["data_error"] = row.get("data_error") or "Yahoo data is temporarily unavailable."
-            if on_update:
-                on_update("row", row)
-        if on_update:
-            on_update("complete", ticker)
-    frame = pd.DataFrame(list(results.values())).sort_values("ticker").reset_index(drop=True)
-    frame.attrs["constituent_source"] = source
+SNAPSHOT_COLUMNS = [
+    "market_cap", "op_profit", "accruals", "roa", "cashgen", "gross_margin",
+    "lev", "asset_growth", "f_score", "snoa", "z_score", "btm",
+]
+
+
+def load_saved_universe():
+    """Load the committed snapshot without contacting Yahoo or any other service."""
+    root = Path(__file__).resolve().parent.parent
+    members = pd.DataFrame(_snapshot_members())
+    snapshot = pd.read_csv(root / "data" / "fundamentals_snapshot.csv", dtype={"ticker": str})
+    if "ticker" not in snapshot:
+        raise ValueError("The saved fundamentals snapshot has no ticker column.")
+    snapshot = snapshot.drop_duplicates("ticker", keep="last")
+    for column in SNAPSHOT_COLUMNS:
+        if column not in snapshot:
+            snapshot[column] = np.nan
+        snapshot[column] = pd.to_numeric(snapshot[column], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    frame = members.merge(snapshot, on="ticker", how="left", validate="one_to_one")
+    frame.attrs["constituent_source"] = "Bundled constituent snapshot"
     return frame
-
-
-class UniverseLoader:
-    """Share a progressively loaded universe without blocking the Streamlit page."""
-
-    def __init__(self):
-        members = _snapshot_members()
-        self._lock = Lock()
-        self._completed = set()
-        self._rows = {member["ticker"]: member for member in members}
-        self._status = {
-            "running": False, "phase": "Starting", "completed": 0,
-            "total": len(members), "source": "Bundled constituent snapshot",
-            "revision": 0, "error": None,
-        }
-        self.refresh()
-
-    def refresh(self, missing_only=False):
-        with self._lock:
-            if self._status["running"]:
-                return
-            self._completed = set()
-            self._status.update(
-                running=True, phase="Starting", completed=0, error=None,
-                revision=self._status["revision"] + 1,
-            )
-        Thread(target=self._run, args=(missing_only,), daemon=True).start()
-
-    def _update(self, event, value):
-        with self._lock:
-            if event == "members":
-                members, source = value
-                self._rows = {
-                    member["ticker"]: self._rows.get(member["ticker"], member)
-                    for member in members
-                }
-                self._status.update(source=source, phase="Statements", completed=0, total=len(members))
-            elif event == "statements":
-                self._status.update(phase="Statements", total=value)
-            elif event == "row":
-                old = self._rows.get(value["ticker"], {})
-                old_count = sum(pd.notna(old.get(key, np.nan)) for key, _ in METRICS.values())
-                new_count = sum(pd.notna(value.get(key, np.nan)) for key, _ in METRICS.values())
-                if new_count >= old_count:
-                    self._rows[value["ticker"]] = value
-            elif event == "complete":
-                self._completed.add(value)
-                self._status["completed"] = len(self._completed)
-            elif event == "pause":
-                self._status.update(phase="Waiting", wait_seconds=value)
-            elif event == "resume":
-                self._status.update(phase="Statements")
-            self._status["revision"] += 1
-
-    def _run(self, missing_only=False):
-        try:
-            with self._lock:
-                existing = {key: dict(row) for key, row in self._rows.items()} if missing_only else None
-            fetch_universe(self._update, existing)
-        except Exception as exc:
-            with self._lock:
-                self._status["error"] = str(exc)[:200]
-        finally:
-            with self._lock:
-                self._status["running"] = False
-                self._status["revision"] += 1
-
-    def status(self):
-        with self._lock:
-            return dict(self._status)
-
-    def snapshot(self):
-        with self._lock:
-            frame = pd.DataFrame(list(self._rows.values())).sort_values("ticker").reset_index(drop=True)
-            status = dict(self._status)
-        frame.attrs["constituent_source"] = status["source"]
-        return frame, status
 
 
 def get_prices(tickers, period):
