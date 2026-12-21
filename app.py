@@ -298,7 +298,7 @@ st.markdown(
 
 
 @st.cache_resource(ttl=28800, show_spinner=False)
-def get_universe_loader(version="background-v1"):
+def get_universe_loader(version="background-v2"):
     return UniverseLoader()
 
 
@@ -322,11 +322,11 @@ def loading_status():
     if current["running"]:
         total = max(1, current["total"])
         fraction = min(1.0, current["completed"] / total)
-        if current["phase"] == "Prices":
-            progress = 0.2 * fraction
-            label = f"Loading Yahoo prices · {current['completed']:,} / {total:,}"
+        if current["phase"] == "Waiting":
+            progress = fraction
+            label = f"Yahoo data is unavailable. Retrying in about {current.get('wait_seconds', 60)} seconds."
         elif current["phase"] == "Statements":
-            progress = 0.2 + 0.8 * fraction
+            progress = fraction
             label = f"Loading annual statements · {current['completed']:,} / {total:,}"
         else:
             progress = 0.0
@@ -501,8 +501,10 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-if not loading["running"] and not df[[key for key, _ in METRICS.values()]].notna().any().any():
-    st.warning("Yahoo Finance returned no usable annual statements. Use Refresh S&P 500 data to try again.")
+usable_companies = int(df[[key for key, _ in METRICS.values()]].notna().any(axis=1).sum())
+if not loading["running"] and usable_companies < len(df):
+    st.warning(f"Yahoo Finance returned usable fundamentals for {usable_companies:,} of {len(df):,} constituents. "
+               "Refresh to retry missing data. Previously loaded values are retained when possible.")
 
 cap_count = int(df["market_cap"].notna().sum())
 source = df.attrs.get("constituent_source", "")
@@ -785,7 +787,12 @@ with performance_tab:
         with controls[2]:
             include_index = st.toggle("Include S&P 500", value=True)
         tickers = choices + (["^GSPC"] if include_index else [])
-        if tickers:
+        if tickers and loading["running"] and not st.session_state.get("request_prices_while_loading", False):
+            st.caption("Price comparisons load automatically after fundamentals finish. You can load them now if needed.")
+            if st.button("Load price comparison now"):
+                st.session_state["request_prices_while_loading"] = True
+                st.rerun()
+        elif tickers:
             with st.spinner("Loading price history…"):
                 try:
                     prices = load_prices(tuple(tickers), period)

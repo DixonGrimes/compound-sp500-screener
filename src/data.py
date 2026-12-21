@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import yfinance as yf
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
 from io import StringIO
 from pathlib import Path
 from threading import Lock, Thread
@@ -157,96 +157,88 @@ def calc(info, inc, bal, cash):
     }
 
 
-def _safe_statement(ticker, attribute, errors):
+class YahooDataUnavailable(Exception):
+    pass
+
+
+class YahooPacer:
+    def __init__(self, interval=1.25):
+        self.interval = interval
+        self.last_request = 0.0
+
+    def wait(self):
+        delay = self.interval - (time.monotonic() - self.last_request)
+        if delay > 0:
+            time.sleep(delay)
+        self.last_request = time.monotonic()
+
+
+def _statement(ticker, attribute, pacer, cache):
+    key = (ticker.ticker, attribute)
+    if key in cache:
+        return cache[key]
+    pacer.wait()
     try:
-        return getattr(ticker, attribute)
+        frame = getattr(ticker, attribute)
     except Exception as exc:
-        errors.append(f"{attribute}: {str(exc)[:120]}")
-        return None
+        raise YahooDataUnavailable(str(exc)[:160]) from exc
+    if frame is None or frame.empty:
+        raise YahooDataUnavailable(f"Yahoo returned no {attribute} data.")
+    cache[key] = frame
+    return frame
 
 
-def _latest_closes(symbols, on_batch=None):
-    """Fetch unadjusted Yahoo closing prices in small batches for market-cap fallback."""
-    closes = {}
-    for offset in range(0, len(symbols), 50):
-        if on_batch:
-            on_batch(offset, len(symbols))
-        batch = symbols[offset:offset + 50]
-        try:
-            raw = yf.download(
-                batch, period="5d", interval="1d", auto_adjust=False,
-                group_by="ticker", threads=3, progress=False, timeout=12,
-            )
-        except Exception:
-            continue
-        if raw is None or raw.empty:
-            continue
-        for symbol in batch:
-            try:
-                if isinstance(raw.columns, pd.MultiIndex):
-                    if symbol in raw.columns.get_level_values(0):
-                        close = raw.xs(symbol, axis=1, level=0)["Close"]
-                    else:
-                        close = raw.xs(symbol, axis=1, level=1)["Close"]
-                else:
-                    close = raw["Close"]
-                if isinstance(close, pd.DataFrame):
-                    close = close.iloc[:, 0]
-                close = pd.to_numeric(close, errors="coerce").dropna()
-                if len(close) and np.isfinite(close.iloc[-1]) and close.iloc[-1] > 0:
-                    closes[symbol] = float(close.iloc[-1])
-            except (KeyError, IndexError, TypeError, ValueError):
-                continue
-    if on_batch:
-        on_batch(len(symbols), len(symbols))
-    return closes
-
-
-def _one(member, latest_close=np.nan):
+def _one(member, pacer, cache):
     ticker = yf.Ticker(member["ticker"])
+    income = _statement(ticker, "income_stmt", pacer, cache)
+    balance = _statement(ticker, "balance_sheet", pacer, cache)
     errors = []
-    income = _safe_statement(ticker, "income_stmt", errors)
-    balance = _safe_statement(ticker, "balance_sheet", errors)
-    cash = _safe_statement(ticker, "cashflow", errors)
+    retry = False
+    try:
+        cash = _statement(ticker, "cashflow", pacer, cache)
+    except YahooDataUnavailable as exc:
+        cash = None
+        retry = True
+        errors.append(str(exc))
 
     market_cap = np.nan
     cap_source = None
-    if balance is not None and not balance.empty and np.isfinite(latest_close):
-        current = max(balance.columns)
-        shares = val(balance, ["Ordinary Shares Number", "Share Issued"], current)
-        if np.isfinite(shares) and shares > 0:
-            market_cap = shares * latest_close
-            cap_source = "Yahoo close × latest annual share count"
-
-    info = {}
-    if not np.isfinite(market_cap):
+    shares = val(balance, ["Ordinary Shares Number", "Share Issued"], max(balance.columns))
+    if np.isfinite(shares) and shares > 0:
+        pacer.wait()
+        try:
+            history = ticker.history(period="5d", auto_adjust=False, timeout=12)
+            close = pd.to_numeric(history["Close"], errors="coerce").dropna()
+            if len(close) and np.isfinite(close.iloc[-1]) and close.iloc[-1] > 0:
+                market_cap = float(shares * close.iloc[-1])
+                cap_source = "Yahoo close × latest annual share count"
+            else:
+                retry = True
+                errors.append("Yahoo returned no recent closing price.")
+        except Exception as exc:
+            retry = True
+            errors.append("Price: " + str(exc)[:120])
+    else:
+        pacer.wait()
         try:
             info = ticker.get_info() or {}
-            market_cap = float(info.get("marketCap", np.nan))
-            if np.isfinite(market_cap) and market_cap > 0:
+            cap = float(info.get("marketCap", np.nan))
+            if np.isfinite(cap) and cap > 0:
+                market_cap = cap
                 cap_source = "Yahoo profile"
         except Exception as exc:
-            errors.append(f"profile: {str(exc)[:120]}")
-        if not np.isfinite(market_cap) or market_cap <= 0:
-            try:
-                market_cap = float(ticker.fast_info.get("market_cap", np.nan))
-                if np.isfinite(market_cap) and market_cap > 0:
-                    cap_source = "Yahoo fast info"
-            except Exception as exc:
-                errors.append(f"market cap: {str(exc)[:120]}")
-    if not np.isfinite(market_cap) or market_cap <= 0:
-        market_cap = np.nan
-    info["marketCap"] = market_cap
-    result = calc(info, income, balance, cash)
+            errors.append("Profile: " + str(exc)[:120])
+
+    if not np.isfinite(market_cap):
+        retry = True
+        if not errors:
+            errors.append("Yahoo returned no usable market cap.")
+
+    result = calc({"marketCap": market_cap}, income, balance, cash)
     row = {**member, **result, "market_cap": market_cap, "market_cap_source": cap_source}
-    # Keep GICS sectors consistent across the universe.
-    if not any(pd.notna(row.get(key, np.nan)) for key, _ in METRICS.values()):
-        row["data_error"] = "Yahoo Finance returned no usable annual statements."
-        if errors:
-            row["data_error"] += " " + " | ".join(errors[:2])
-    elif errors:
+    if errors:
         row["data_error"] = " | ".join(errors[:2])
-    return row
+    return row, retry
 
 
 def _load_members():
@@ -285,28 +277,61 @@ def fetch_universe(on_update=None):
     members, source = _load_members()
     if on_update:
         on_update("members", (members, source))
-    closes = _latest_closes(
-        [member["ticker"] for member in members],
-        (lambda count, total: on_update("prices", (count, total))) if on_update else None,
-    )
-    if on_update:
         on_update("statements", len(members))
-    rows = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = {
-            pool.submit(_one, member, closes.get(member["ticker"], np.nan)): member
-            for member in members
-        }
-        for future in as_completed(futures):
-            member = futures[future]
+    results = {member["ticker"]: dict(member) for member in members}
+    pending = list(members)
+    pacer = YahooPacer()
+    cache = {}
+    delays = (60, 180)
+    for attempt in range(3):
+        if not pending:
+            break
+        retry_members = []
+        consecutive_failures = 0
+        for index, member in enumerate(pending):
+            ticker = member["ticker"]
             try:
-                row = future.result()
+                row, retry = _one(member, pacer, cache)
+            except YahooDataUnavailable as exc:
+                row = None
+                retry = True
+                results[ticker]["data_error"] = str(exc)
             except Exception as exc:
-                row = {**member, "data_error": str(exc)[:160]}
-            rows.append(row)
+                row = None
+                retry = True
+                results[ticker]["data_error"] = str(exc)[:160]
+            if row is not None:
+                results[ticker] = row
+                if on_update:
+                    on_update("row", row)
+            if retry:
+                retry_members.append(member)
+                consecutive_failures += 1
+            else:
+                consecutive_failures = 0
+                if on_update:
+                    on_update("complete", ticker)
+            # Stop sending requests when Yahoo repeatedly returns empty data.
+            if consecutive_failures >= 3 and index + 1 < len(pending):
+                retry_members.extend(pending[index + 1:])
+                break
+        pending = retry_members
+        if pending and attempt < len(delays):
+            if on_update:
+                on_update("pause", delays[attempt])
+            time.sleep(delays[attempt])
+            if on_update:
+                on_update("resume", len(members))
+    for member in pending:
+        ticker = member["ticker"]
+        row = results[ticker]
+        if not any(pd.notna(row.get(key, np.nan)) for key, _ in METRICS.values()):
+            row["data_error"] = row.get("data_error") or "Yahoo data is temporarily unavailable."
             if on_update:
                 on_update("row", row)
-    frame = pd.DataFrame(rows).sort_values("ticker").reset_index(drop=True)
+        if on_update:
+            on_update("complete", ticker)
+    frame = pd.DataFrame(list(results.values())).sort_values("ticker").reset_index(drop=True)
     frame.attrs["constituent_source"] = source
     return frame
 
@@ -317,6 +342,7 @@ class UniverseLoader:
     def __init__(self):
         members = _snapshot_members()
         self._lock = Lock()
+        self._completed = set()
         self._rows = {member["ticker"]: member for member in members}
         self._status = {
             "running": False, "phase": "Starting", "completed": 0,
@@ -329,6 +355,7 @@ class UniverseLoader:
         with self._lock:
             if self._status["running"]:
                 return
+            self._completed = set()
             self._status.update(
                 running=True, phase="Starting", completed=0, error=None,
                 revision=self._status["revision"] + 1,
@@ -339,16 +366,26 @@ class UniverseLoader:
         with self._lock:
             if event == "members":
                 members, source = value
-                self._rows = {member["ticker"]: member for member in members}
-                self._status.update(source=source, phase="Prices", completed=0, total=len(members))
-            elif event == "prices":
-                completed, total = value
-                self._status.update(phase="Prices", completed=completed, total=total)
+                self._rows = {
+                    member["ticker"]: self._rows.get(member["ticker"], member)
+                    for member in members
+                }
+                self._status.update(source=source, phase="Statements", completed=0, total=len(members))
             elif event == "statements":
-                self._status.update(phase="Statements", completed=0, total=value)
+                self._status.update(phase="Statements", total=value)
             elif event == "row":
-                self._rows[value["ticker"]] = value
-                self._status["completed"] += 1
+                old = self._rows.get(value["ticker"], {})
+                old_count = sum(pd.notna(old.get(key, np.nan)) for key, _ in METRICS.values())
+                new_count = sum(pd.notna(value.get(key, np.nan)) for key, _ in METRICS.values())
+                if new_count >= old_count:
+                    self._rows[value["ticker"]] = value
+            elif event == "complete":
+                self._completed.add(value)
+                self._status["completed"] = len(self._completed)
+            elif event == "pause":
+                self._status.update(phase="Waiting", wait_seconds=value)
+            elif event == "resume":
+                self._status.update(phase="Statements")
             self._status["revision"] += 1
 
     def _run(self):
