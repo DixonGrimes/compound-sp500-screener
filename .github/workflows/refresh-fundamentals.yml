@@ -13,7 +13,7 @@ on:
 
 concurrency:
   group: refresh-yahoo-fundamentals
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   refresh:
@@ -26,13 +26,6 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Upload baseline for the dashboard sync
-        uses: actions/upload-artifact@v7
-        with:
-          name: yahoo-fundamentals-baseline
-          path: data/fundamentals_snapshot.csv
-          retention-days: 2
-          if-no-files-found: error
       - name: Refresh saved metrics
         run: python scripts/refresh_fundamentals.py --max-age-days 7 --max-minutes 95
       - name: Upload saved snapshot
@@ -42,3 +35,14 @@ jobs:
           path: data/fundamentals_snapshot.csv
           retention-days: 7
           if-no-files-found: error
+      - name: Export snapshot for the connected dashboard sync
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          lines = Path("data/fundamentals_snapshot.csv").read_text(encoding="utf-8").splitlines(keepends=True)
+          print(f"SCREENER_SNAPSHOT_BEGIN {len(lines)}")
+          for line in lines:
+              print("SCREENER_SNAPSHOT_LINE " + json.dumps(line, ensure_ascii=True))
+          print(f"SCREENER_SNAPSHOT_END {len(lines)}")
+          PY
