@@ -7,7 +7,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.data import METRICS, fetch_universe, get_prices
+from src.data import METRICS, UniverseLoader, get_prices
 
 # Buy / Hold / Sell cutoffs are screening heuristics; users can adjust them in the Signals tab.
 PERCENT_METRICS = {"op_profit", "accruals", "roa", "cashgen", "gross_margin", "lev", "asset_growth", "snoa", "btm"}
@@ -297,13 +297,10 @@ st.markdown(
 )
 
 
-@st.cache_data(ttl=28800, show_spinner=False)
-def load_fundamentals(data_source_version="yahoo-v4"):
-    frame = fetch_universe()
-    keys = [key for key, _ in METRICS.values() if key in frame]
-    if not keys or not frame[keys].notna().any().any():
-        raise RuntimeError("Yahoo Finance returned no usable annual statements. Please try refreshing the data.")
-    return frame
+@st.cache_resource(ttl=28800, show_spinner=False)
+def get_universe_loader(version="background-v1"):
+    return UniverseLoader()
+
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def load_prices(tickers, period):
@@ -313,34 +310,43 @@ def load_prices(tickers, period):
     return prices
 
 
-if st.session_state.get("universe_version") != "yahoo-v4":
-    st.session_state.pop("universe", None)
-    st.session_state["universe_version"] = "yahoo-v4"
+loader = get_universe_loader()
+df, loading = loader.snapshot()
 
 
-refresh_failed = False
+@st.fragment(run_every=15 if loading["running"] else None)
+def loading_status():
+    current = loader.status()
+    if current["revision"] != loading["revision"]:
+        st.rerun()
+    if current["running"]:
+        total = max(1, current["total"])
+        fraction = min(1.0, current["completed"] / total)
+        if current["phase"] == "Prices":
+            progress = 0.2 * fraction
+            label = f"Loading Yahoo prices · {current['completed']:,} / {total:,}"
+        elif current["phase"] == "Statements":
+            progress = 0.2 + 0.8 * fraction
+            label = f"Loading annual statements · {current['completed']:,} / {total:,}"
+        else:
+            progress = 0.0
+            label = "Preparing the S&P 500 list…"
+        st.progress(progress, text=label)
+    elif current["error"]:
+        st.warning("Data loading stopped. Try refreshing. " + current["error"])
+    else:
+        st.caption("Data loading finished.")
+
+
 with st.sidebar:
     st.title("Compound")
     st.caption("Yahoo Finance fundamentals and prices")
     st.markdown("### Build your screen")
-    if st.button("Refresh S&P 500 data", type="primary", use_container_width=True):
-        load_fundamentals.clear()
-        try:
-            st.session_state.universe = load_fundamentals()
-        except Exception as exc:
-            refresh_failed = True
-            st.error(str(exc))
+    if st.button("Refresh S&P 500 data", type="primary", use_container_width=True, disabled=loading["running"]):
+        loader.refresh()
+        st.rerun()
+    loading_status()
 
-if "universe" not in st.session_state and not refresh_failed:
-    with st.spinner("Loading Yahoo Finance annual statements…"):
-        try:
-            st.session_state.universe = load_fundamentals()
-        except Exception as exc:
-            st.error("Could not load the universe: " + str(exc))
-if "universe" not in st.session_state:
-    st.stop()
-
-df = st.session_state.universe.copy()
 for _, (key, _) in METRICS.items():
     if key not in df:
         df[key] = np.nan
@@ -495,6 +501,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+if not loading["running"] and not df[[key for key, _ in METRICS.values()]].notna().any().any():
+    st.warning("Yahoo Finance returned no usable annual statements. Use Refresh S&P 500 data to try again.")
+
 cap_count = int(df["market_cap"].notna().sum())
 source = df.attrs.get("constituent_source", "")
 if source == "Bundled constituent snapshot":
@@ -502,8 +511,8 @@ if source == "Bundled constituent snapshot":
 if cap_count:
     st.caption(f"Market cap available for {cap_count:,} of {len(df):,} constituents. "
                "Estimates use the latest Yahoo closing price and annual share count when available.")
-else:
-    st.warning("Yahoo Finance did not return market caps or usable share counts. Market-cap filtering, "
+elif not loading["running"]:
+    st.warning("Yahoo Finance did not return market caps or usable share counts. Market-cap filtering, 
                "book-to-market and Altman Z-score may be unavailable. Try refreshing later.")
 
 kpis = st.columns(4)
@@ -745,13 +754,29 @@ with performance_tab:
     st.subheader("Performance comparison")
     st.markdown("<div class='section-note'>Compare any S&P 500 companies with each other and the S&P 500 index. Returns are rebased to 100 at the start of the selected period.</div>", unsafe_allow_html=True)
     automatic = str(top["ticker"]) if top is not None else (str(df["ticker"].iloc[0]) if len(df) else None)
+    if loading["running"]:
+        st.caption("The automatic selection updates to the highest rated company when loading finishes.")
     if automatic:
+        options = sorted(df["ticker"].dropna().unique().tolist())
+        if "comparison_tickers" not in st.session_state:
+            st.session_state["comparison_tickers"] = [automatic]
+        elif not loading["running"] and not st.session_state.get("comparison_customized", False):
+            st.session_state["comparison_tickers"] = [automatic]
+        else:
+            st.session_state["comparison_tickers"] = [
+                ticker for ticker in st.session_state["comparison_tickers"] if ticker in options
+            ]
+
+        def comparison_changed():
+            st.session_state["comparison_customized"] = True
+
         controls = st.columns([1.5, 0.75, 0.8])
         with controls[0]:
             choices = st.multiselect(
                 "Companies",
-                sorted(df["ticker"].dropna().unique().tolist()),
-                default=[automatic],
+                options,
+                key="comparison_tickers",
+                on_change=comparison_changed,
                 max_selections=8,
                 help="Choose up to eight individual companies.",
             )

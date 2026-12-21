@@ -20,6 +20,6 @@ streamlit run app.py
 
 ## Deploy on Streamlit Community Cloud
 
-Connect this GitHub repository and select `app.py` as the entry point. The app caches fundamentals for eight hours and price comparisons for twenty minutes.
+Connect this GitHub repository and select `app.py` as the entry point. The app loads fundamentals in the background and updates the screen as companies become available. The shared data cache lasts up to eight hours. Price comparisons are cached for twenty minutes.
 
 Research tool only; it is not investment advice.

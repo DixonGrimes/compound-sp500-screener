@@ -4,6 +4,7 @@ import yfinance as yf
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import StringIO
 from pathlib import Path
+from threading import Lock, Thread
 
 import requests
 
@@ -164,10 +165,12 @@ def _safe_statement(ticker, attribute, errors):
         return None
 
 
-def _latest_closes(symbols):
+def _latest_closes(symbols, on_batch=None):
     """Fetch unadjusted Yahoo closing prices in small batches for market-cap fallback."""
     closes = {}
     for offset in range(0, len(symbols), 50):
+        if on_batch:
+            on_batch(offset, len(symbols))
         batch = symbols[offset:offset + 50]
         try:
             raw = yf.download(
@@ -194,6 +197,8 @@ def _latest_closes(symbols):
                     closes[symbol] = float(close.iloc[-1])
             except (KeyError, IndexError, TypeError, ValueError):
                 continue
+    if on_batch:
+        on_batch(len(symbols), len(symbols))
     return closes
 
 
@@ -258,18 +263,34 @@ def _load_members():
         snapshot = Path(__file__).resolve().parent.parent / "data" / "sp500_constituents.csv"
         table = pd.read_csv(snapshot, keep_default_na=False)
         source = "Bundled constituent snapshot"
+    return _normalize_members(table), source
+
+
+def _normalize_members(table):
     table = table.rename(columns={"Symbol": "ticker", "Security": "company", "GICS Sector": "sector"})
     table = table[["ticker", "company", "sector"]].copy()
     table["ticker"] = table["ticker"].astype(str).str.strip().str.replace(".", "-", regex=False)
     table = table[table["ticker"].ne("")].drop_duplicates("ticker")
     if table.empty:
         raise RuntimeError("The S&P 500 constituent list is empty.")
-    return table.to_dict("records"), source
+    return table.to_dict("records")
 
 
-def fetch_universe():
+def _snapshot_members():
+    snapshot = Path(__file__).resolve().parent.parent / "data" / "sp500_constituents.csv"
+    return _normalize_members(pd.read_csv(snapshot, keep_default_na=False))
+
+
+def fetch_universe(on_update=None):
     members, source = _load_members()
-    closes = _latest_closes([member["ticker"] for member in members])
+    if on_update:
+        on_update("members", (members, source))
+    closes = _latest_closes(
+        [member["ticker"] for member in members],
+        (lambda count, total: on_update("prices", (count, total))) if on_update else None,
+    )
+    if on_update:
+        on_update("statements", len(members))
     rows = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {
@@ -279,12 +300,78 @@ def fetch_universe():
         for future in as_completed(futures):
             member = futures[future]
             try:
-                rows.append(future.result())
+                row = future.result()
             except Exception as exc:
-                rows.append({**member, "data_error": str(exc)[:160]})
+                row = {**member, "data_error": str(exc)[:160]}
+            rows.append(row)
+            if on_update:
+                on_update("row", row)
     frame = pd.DataFrame(rows).sort_values("ticker").reset_index(drop=True)
     frame.attrs["constituent_source"] = source
     return frame
+
+
+class UniverseLoader:
+    """Share a progressively loaded universe without blocking the Streamlit page."""
+
+    def __init__(self):
+        members = _snapshot_members()
+        self._lock = Lock()
+        self._rows = {member["ticker"]: member for member in members}
+        self._status = {
+            "running": False, "phase": "Starting", "completed": 0,
+            "total": len(members), "source": "Bundled constituent snapshot",
+            "revision": 0, "error": None,
+        }
+        self.refresh()
+
+    def refresh(self):
+        with self._lock:
+            if self._status["running"]:
+                return
+            self._status.update(
+                running=True, phase="Starting", completed=0, error=None,
+                revision=self._status["revision"] + 1,
+            )
+        Thread(target=self._run, daemon=True).start()
+
+    def _update(self, event, value):
+        with self._lock:
+            if event == "members":
+                members, source = value
+                self._rows = {member["ticker"]: member for member in members}
+                self._status.update(source=source, phase="Prices", completed=0, total=len(members))
+            elif event == "prices":
+                completed, total = value
+                self._status.update(phase="Prices", completed=completed, total=total)
+            elif event == "statements":
+                self._status.update(phase="Statements", completed=0, total=value)
+            elif event == "row":
+                self._rows[value["ticker"]] = value
+                self._status["completed"] += 1
+            self._status["revision"] += 1
+
+    def _run(self):
+        try:
+            fetch_universe(self._update)
+        except Exception as exc:
+            with self._lock:
+                self._status["error"] = str(exc)[:200]
+        finally:
+            with self._lock:
+                self._status["running"] = False
+                self._status["revision"] += 1
+
+    def status(self):
+        with self._lock:
+            return dict(self._status)
+
+    def snapshot(self):
+        with self._lock:
+            frame = pd.DataFrame(list(self._rows.values())).sort_values("ticker").reset_index(drop=True)
+            status = dict(self._status)
+        frame.attrs["constituent_source"] = status["source"]
+        return frame, status
 
 
 def get_prices(tickers, period):
